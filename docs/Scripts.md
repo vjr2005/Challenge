@@ -55,6 +55,18 @@ This script will:
   - `tuist` - Project generation
   - `swiftlint` - Code linting
   - `periphery` - Dead code detection
+- Warn (without stopping) if the selected Xcode is older than **27.3**, the minimum enforced by `Tuist.swift`
+
+### Optional: Xcode MCP in headless mode
+
+Not part of `setup.sh` because it needs `sudo`, changes machine-wide permissions and is only useful without an open Xcode window. With the project open in Xcode, the Xcode MCP works without it (see *Xcode Agentic Tooling* in `CLAUDE.md`). To let headless Xcode serve this project:
+
+```bash
+sudo xcrun mcp-server allow-folder --always   # or --for-24-hours
+xcrun mcp-server status                       # lists permitted folders and open workspaces
+```
+
+`xcrun mcp-server allow-folder --help` does not document how the folder is selected (this command was not run while writing this note), so check its behavior before relying on it.
 
 ## Generate Script
 
@@ -188,7 +200,7 @@ Runs unit+snapshot tests first, then UI tests. Output streams to the terminal vi
 
 ### Parallel Mode
 
-Reuses an existing "iPhone 17 Pro (Tests Clone)" simulator if one exists with iOS 27.0; otherwise creates one with English locale and keeps it for future runs. Output is redirected to log files (use `tail -f test_output/unit_snapshot.log` to follow progress).
+Reuses an existing "iPhone 17 Pro (Tests Clone)" simulator if one exists with iOS 27.3; otherwise creates one with English locale and keeps it for future runs. Output is redirected to log files (use `tail -f test_output/unit_snapshot.log` to follow progress).
 
 ### Result Merging
 

@@ -86,5 +86,5 @@ func resolve(_ navigation: any NavigationContract, navigator: any NavigatorContr
 xcodebuild test \
   -workspace Challenge.xcworkspace \
   -scheme "Challenge (Dev)" \
-  -destination 'platform=iOS Simulator,name=iPhone 17 Pro,OS=27.0'
+  -destination 'platform=iOS Simulator,name=iPhone 17 Pro,OS=27.3'
 ```

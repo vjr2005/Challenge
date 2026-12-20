@@ -114,11 +114,11 @@ tuist build
 xcodebuild test \
   -workspace Challenge.xcworkspace \
   -scheme "Challenge (Dev)" \
-  -destination 'platform=iOS Simulator,name=iPhone 17 Pro,OS=27.0'
+  -destination 'platform=iOS Simulator,name=iPhone 17 Pro,OS=27.3'
 
 # Run UI tests
 xcodebuild test \
   -workspace Challenge.xcworkspace \
   -scheme ChallengeUITests \
-  -destination 'platform=iOS Simulator,name=iPhone 17 Pro,OS=27.0'
+  -destination 'platform=iOS Simulator,name=iPhone 17 Pro,OS=27.3'
 ```

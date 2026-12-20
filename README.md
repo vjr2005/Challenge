@@ -14,7 +14,7 @@ iOS application built with **Swift 6**, **SwiftUI**, **Clean Architecture**, and
 
 | Tool | Version |
 |------|---------|
-| Xcode | 27+ |
+| Xcode | 27.3+ |
 | iOS | 17.0+ |
 | Swift | 6.4 |
 | macOS | Tahoe 26.6+ |
@@ -121,7 +121,7 @@ This project uses [mise](https://mise.jdx.dev/) as a tool version manager. All t
 
 | Tool | Version | Description |
 |------|---------|-------------|
-| [Tuist](https://tuist.io/) | 4.212.0 | Xcode project generation and dependency management |
+| [Tuist](https://tuist.io/) | 4.220.1 | Xcode project generation and dependency management |
 | [SwiftLint](https://github.com/realm/SwiftLint) | 0.65.1 | Swift style and conventions linter |
 | [Periphery](https://github.com/peripheryapp/periphery) | 3.8.0 | Dead code detection for Swift |
 

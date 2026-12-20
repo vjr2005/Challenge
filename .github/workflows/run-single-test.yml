@@ -29,7 +29,7 @@ jobs:
 
     env:
       TUIST_TEST_DEVICE: iPhone 17 Pro
-      TUIST_TEST_OS: "27.0"
+      TUIST_TEST_OS: "27.3"
       DERIVED_DATA_PATH: derived_data
 
     steps:

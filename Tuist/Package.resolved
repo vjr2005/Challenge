@@ -1,5 +1,5 @@
 {
-  "originHash" : "57fdb79ed79fc9c64c53b6f06fc195103f6403136a4eb93c2e22a8aa32b8c245",
+  "originHash" : "7c40c722cf136b8735831bd6d3219148aa88f788f049923ef08acb71b4c41cbb",
   "pins" : [
     {
       "identity" : "lottie-ios",
@@ -33,8 +33,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/pointfreeco/swift-snapshot-testing",
       "state" : {
-        "revision" : "28e5de025e3fd98991791bfbf83023ab3708da03",
-        "version" : "1.19.6"
+        "revision" : "1488390b0735e726564b948bf08b384398bdab5c",
+        "version" : "1.19.7"
       }
     },
     {

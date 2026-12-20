@@ -9,7 +9,7 @@ inputs:
   os:
     description: Simulator iOS version
     required: false
-    default: "27.0"
+    default: "27.3"
   derived-data-prefix:
     description: Cache key prefix for DerivedData (e.g., unit, ui)
     required: true
@@ -21,11 +21,21 @@ inputs:
 runs:
   using: composite
   steps:
-    - name: Select Xcode 27.0
+    - name: Select Xcode 27.3
       shell: bash
       run: |
-        sudo xcode-select -s /Applications/Xcode_27.0.app
+        # /Applications/Xcode.app is the image default (27.1); 27.3 is installed under its own name
+        XCODE_PATH="/Applications/Xcode_27.3.app"
+        if [ ! -d "$XCODE_PATH" ]; then
+          echo "::error::Xcode not found at $XCODE_PATH (Xcode 27.3 is required)"
+          exit 1
+        fi
+        sudo xcode-select -s "$XCODE_PATH"
         xcodebuild -version
+        if ! xcodebuild -version | grep -q "^Xcode 27\\.3"; then
+          echo "::error::Xcode 27.3 is required"
+          exit 1
+        fi
 
     - name: Install mise tools
       uses: jdx/mise-action@v5
