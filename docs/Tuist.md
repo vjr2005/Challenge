@@ -426,7 +426,7 @@ Module tests use `xcodebuild test` with the `Challenge (Dev)` scheme. `ModuleAgg
 xcodebuild test \
   -workspace Challenge.xcworkspace \
   -scheme "Challenge (Dev)" \
-  -destination 'platform=iOS Simulator,name=iPhone 17 Pro,OS=27.3'
+  -destination 'platform=iOS Simulator,name=iPhone 17 Pro,OS=27.0'
 ```
 
 UI tests use the `ChallengeUITests` scheme with the same destination:
@@ -436,7 +436,7 @@ UI tests use the `ChallengeUITests` scheme with the same destination:
 xcodebuild test \
   -workspace Challenge.xcworkspace \
   -scheme ChallengeUITests \
-  -destination 'platform=iOS Simulator,name=iPhone 17 Pro,OS=27.3'
+  -destination 'platform=iOS Simulator,name=iPhone 17 Pro,OS=27.0'
 ```
 
 Always use `xcodebuild test` (not `tuist test`): `tuist test` chooses the destination itself (it picked an iPad in our runs), so it does not guarantee the iPhone 17 Pro simulator the project targets.
@@ -457,13 +457,13 @@ mise x -- tuist build
 xcodebuild test \
   -workspace Challenge.xcworkspace \
   -scheme "Challenge (Dev)" \
-  -destination 'platform=iOS Simulator,name=iPhone 17 Pro,OS=27.3'
+  -destination 'platform=iOS Simulator,name=iPhone 17 Pro,OS=27.0'
 
 # Run UI tests
 xcodebuild test \
   -workspace Challenge.xcworkspace \
   -scheme ChallengeUITests \
-  -destination 'platform=iOS Simulator,name=iPhone 17 Pro,OS=27.3'
+  -destination 'platform=iOS Simulator,name=iPhone 17 Pro,OS=27.0'
 
 # Clean and regenerate
 mise x -- tuist clean && mise x -- tuist generate

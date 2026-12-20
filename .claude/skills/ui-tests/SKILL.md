@@ -236,7 +236,7 @@ Run a specific test class:
 xcodebuild test \
   -workspace Challenge.xcworkspace \
   -scheme ChallengeUITests \
-  -destination 'platform=iOS Simulator,name=iPhone 17 Pro,OS=27.3' \
+  -destination 'platform=iOS Simulator,name=iPhone 17 Pro,OS=27.0' \
   -only-testing:ChallengeUITests/CharacterDetailUITests
 ```
 
@@ -246,7 +246,7 @@ Run all UI tests:
 xcodebuild test \
   -workspace Challenge.xcworkspace \
   -scheme ChallengeUITests \
-  -destination 'platform=iOS Simulator,name=iPhone 17 Pro,OS=27.3' 2>&1 | tee /tmp/ui-tests.txt | tail -30
+  -destination 'platform=iOS Simulator,name=iPhone 17 Pro,OS=27.0' 2>&1 | tee /tmp/ui-tests.txt | tail -30
 ```
 
 ---

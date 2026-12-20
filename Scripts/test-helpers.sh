@@ -39,12 +39,11 @@ run_tests() {
         -enableCodeCoverage YES \
         "$@" \
         2>&1 | tee "$OUTPUT_DIR/${name}.log" | tail -5
-    local test_exit
-    if [[ -n "${BASH_VERSION:-}" ]]; then
-        test_exit=${PIPESTATUS[0]}
-    else
-        test_exit=${pipestatus[1]}
-    fi
+    # Read xcodebuild's exit code in the SAME statement that declares the variable, right after
+    # the pipeline: any command in between (`local test_exit`, `[[ ... ]]`) resets the pipeline
+    # status, which made this always 0 and hid failing runs. bash exposes PIPESTATUS (0-based),
+    # zsh exposes pipestatus (1-based); the unset one expands empty, so the other is used.
+    local test_exit="${PIPESTATUS[0]:-${pipestatus[1]}}"
 
     XCRESULT_PATH="$result_bundle_path"
 
