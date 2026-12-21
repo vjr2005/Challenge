@@ -1,0 +1,80 @@
+name: Diagnose Runner
+
+# Boots a simulator on the runner and samples its load, with no build and no tests, to tell a slow
+# or overloaded runner image (see actions/runner-images#15553) from a problem in this project.
+# It always ends by itself, so its log is kept (the log of a job cancelled by its time limit is lost).
+
+on:
+  workflow_dispatch:
+    inputs:
+      xcode-version:
+        description: "Xcode version to select (e.g., 27.3 or 27.1, the image default)"
+        required: false
+        default: "27.3"
+      ios-version:
+        description: "iOS simulator runtime (e.g., 27.0)"
+        required: false
+        default: "27.0"
+      sample-minutes:
+        description: "Minutes to sample with the simulator booted"
+        required: false
+        default: "10"
+
+concurrency:
+  group: diagnose-runner-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  diagnose:
+    name: Diagnose runner
+    runs-on: xcode-27
+    # Select Xcode <= 5 + diagnostic <= 30 + upload <= 5
+    timeout-minutes: 40
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Select Xcode
+        timeout-minutes: 5
+        env:
+          XCODE_VERSION: ${{ inputs.xcode-version }}
+        run: |
+          if ! [[ "$XCODE_VERSION" =~ ^[0-9]+(\.[0-9]+)*$ ]]; then
+            echo "::error::Invalid Xcode version: $XCODE_VERSION"
+            exit 1
+          fi
+          XCODE_PATH="/Applications/Xcode_${XCODE_VERSION}.app"
+          if [ ! -d "$XCODE_PATH" ]; then
+            echo "::error::Xcode not found at $XCODE_PATH"
+            ls /Applications | grep -i xcode
+            exit 1
+          fi
+          sudo xcode-select -s "$XCODE_PATH"
+          xcodebuild -version
+
+      - name: Diagnose runner
+        timeout-minutes: 30
+        env:
+          SIM_OS: ${{ inputs.ios-version }}
+          SAMPLE_MINUTES: ${{ inputs.sample-minutes }}
+          OUTPUT_DIR: test_output
+        run: |
+          if ! [[ "$SAMPLE_MINUTES" =~ ^[0-9]+$ ]]; then
+            echo "::error::sample-minutes must be a whole number"
+            exit 1
+          fi
+          Scripts/CI/diagnose-runner.sh "$((SAMPLE_MINUTES * 60))" 30 120
+
+      - name: Upload diagnostic
+        if: always()
+        timeout-minutes: 5
+        continue-on-error: true
+        uses: actions/upload-artifact@v7
+        with:
+          name: runner-diagnostic
+          path: test_output
+          retention-days: 7

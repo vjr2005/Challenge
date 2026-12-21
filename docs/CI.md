@@ -11,6 +11,7 @@ The project uses [GitHub Actions](https://github.com/features/actions) to run qu
 | `pull_request` | Quality Checks | Automatically on every PR targeting `main` |
 | `workflow_dispatch` | Quality Checks | Manually from **Actions** > **Quality Checks** > **Run workflow** |
 | `workflow_dispatch` | [Run Single Test](#run-single-test) | Manually — runs a specific test N times to reproduce flaky failures |
+| `workflow_dispatch` | [Diagnose Runner](#diagnose-runner) | Manually — boots a simulator on the runner and samples its load, with no build and no tests |
 | `workflow_dispatch` | [Clear Caches](#clear-caches) | Manually — deletes the selected GitHub Actions caches |
 
 ### Jobs
@@ -159,6 +160,28 @@ Manual only: **Actions** > **Run Single Test** > **Run workflow**.
 - All `.xcresult` bundles, the xcodebuild logs and `runner-monitor.log` are uploaded as a single artifact (`test-results`, 7-day retention) for post-mortem inspection.
 - The job allows 60 minutes (setup up to 20, test step up to 35) so the step limit fires before the job limit and the results are still uploaded.
 
+## Diagnose Runner
+
+A separate workflow (`.github/workflows/diagnose-runner.yml`) checks whether a slow or stuck run comes from the runner image or from this project. It builds nothing and runs no tests: it selects Xcode, creates its own throwaway simulator, boots it and samples the machine with `Scripts/CI/diagnose-runner.sh`. It always ends by itself, so its job log is kept.
+
+### Trigger
+
+**Actions** > **Diagnose Runner** > **Run workflow**.
+
+### Inputs
+
+| Input | Default | Description |
+|-------|---------|-------------|
+| `xcode-version` | `27.3` | Xcode to select (`/Applications/Xcode_<version>.app`); `27.1` is the image default, useful to compare |
+| `ios-version` | `27.0` | iOS simulator runtime to create |
+| `sample-minutes` | `10` | Minutes to sample with the simulator booted |
+
+### Behavior
+
+Phases, in order: `baseline`, `create`, `boot`, `booted`, `shutdown`, `settled` (2 minutes after shutting down). Every sample prints the 1-minute load average, the CPU usage at that moment (the load average lags by about a minute), the time to reach `api.github.com` (to tell a loaded machine from a stalled network) and the processes using the most CPU. The end of the log summarizes the load per phase. The same files are uploaded as the `runner-diagnostic` artifact.
+
+How to read it: a load that stays very high while the simulator is booted and does not settle after the shutdown points to the image (actions/runner-images#15553); a load that settles points elsewhere. Booting a fresh simulator raises the load a lot (in a local test it went from about 5 to over 250 on an 8-CPU Mac), so compare the `booted` and `settled` phases against `baseline` and look at whether it settles, not at the peak alone.
+
 ## Clear Caches
 
 A separate workflow (`.github/workflows/clear-caches.yml`) deletes GitHub Actions caches on demand, for example when a stale DerivedData or Tuist cache causes build failures that do not reproduce locally.
@@ -229,8 +252,9 @@ After pushing the workflow file, configure the repository:
 - **Concurrency group**: Concurrent runs on the same branch are cancelled automatically, saving CI minutes.
 - **Step summaries**: Test failures and Periphery results write to `GITHUB_STEP_SUMMARY` so feedback is visible on every run. PR comment steps reuse the summary output instead of duplicating markdown generation logic.
 - **Manual trigger**: `workflow_dispatch` allows running the full pipeline without creating a PR. PR-specific steps (comments) are skipped automatically.
-- **Test timeout**: Both test jobs have a 35-minute step timeout, a 20-minute setup timeout and a 60-minute job timeout to prevent frozen tests from blocking the pipeline. The step limits must stay below the job limit (20 + 35 + report < 60): when the job limit fires first, the `always()` steps (test report, log upload) never run and the run leaves no log. On a run cancelled by the job limit, the logs of the cancelled jobs could not be retrieved afterwards (empty `gh run view --log`, 404 from the logs API). This accounts for ~20 min compilation + ~5 min test execution (up to ~10 min with retries).
-- **Runner monitor**: the test steps call `start_runner_monitor` (see `Scripts/test-helpers.sh`) before `run_tests`. It prints a heartbeat every 60 s (load average, booted simulators, last xcodebuild line) to the live log and to `test_output/runner-monitor.log`, because `run_tests` only shows the last lines of xcodebuild and a hang otherwise looks like silence. The log is uploaded with the results when a job fails.
+- **Test timeout**: Both test jobs have a 35-minute step timeout, a 20-minute setup timeout, 5-minute limits on the cleanup, upload and report steps, and a 75-minute job timeout, to prevent frozen tests from blocking the pipeline. Every step limit must stay below the job limit (20 + 35 + 5 + 5 + 5 < 75): when the job limit fires first, the `always()` steps never run and the run leaves no log. On runs cancelled by the job limit, the logs of the cancelled jobs could not be retrieved afterwards (empty `gh run view --log`, 404 from the logs API) and no artifact was uploaded.
+- **Runner monitor**: the test steps call `start_runner_monitor` (see `Scripts/test-helpers.sh`) before `run_tests`. It prints a heartbeat every 60 s (load average, booted simulators, the processes using the most CPU and the last xcodebuild line) to the live log and to `test_output/runner-monitor.log`, because `run_tests` only shows the last lines of xcodebuild and a hang otherwise looks like silence. The log is uploaded with the results when a job fails.
+- **Runner cleanup**: right after the test step, an `always()` step runs `cleanup_runner`, which kills leftover `xcodebuild`/`xcresulttool` processes and shuts down the simulators. A timed-out test step otherwise leaves the runner loaded, and the report, upload and post-job steps that follow crawl until the job limit cancels the job. It only acts on CI (it checks `CI`).
 - **Test retry**: Both test jobs use `-retry-tests-on-failure` to automatically retry failed tests once. Only the failed tests are re-executed, not the entire suite. UI tests additionally use `-test-repetition-relaunch-enabled YES` to relaunch the app between retries (necessary when a test crashes). This handles transient failures caused by CI resource pressure (e.g., timeouts, background assertion errors).
 - **Extracted report scripts**: Report generation logic (test results, coverage, Periphery) lives in standalone scripts under `Scripts/CI/`. Workflow YAML is a thin orchestration layer that captures stdout and writes to `GITHUB_STEP_SUMMARY` / `GITHUB_OUTPUT`. This enables local testing, proper IDE support (syntax highlighting, linting), and clean separation between report computation and GitHub Actions plumbing. See [Scripts](Scripts.md#ci-scripts) for details.
 - **Simulator readiness**: Simulator stability on CI requires a two-layer approach because no single mechanism guarantees 100% readiness:

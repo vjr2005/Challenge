@@ -50,10 +50,16 @@ run_tests() {
     return $test_exit
 }
 
+# Prints the 5 processes using the most CPU as "12.3%name 4.5%name ...".
+runner_top_processes() {
+    ps -Ao pcpu=,comm= -r | head -n 5 | awk '{c=$1; $1=""; sub(/^ /, ""); n=split($0, p, "/"); printf "%s%%%s ", c, p[n]}'
+}
+
 # Prints a heartbeat while tests run, so a stuck or overloaded runner is visible in the live
 # log and kept in "$OUTPUT_DIR/runner-monitor.log" (uploaded with the test results).
 # run_tests only shows the last lines of xcodebuild, so without this a hang looks like silence.
-# Each tick: load average, booted simulators and the last line of the newest xcodebuild log.
+# Each tick: load average, booted simulators, the processes using the most CPU and the last line of
+# the newest xcodebuild log.
 # The monitor stops on its own when the shell exits (EXIT trap), including after `set -e` failures.
 # Usage: start_runner_monitor [interval-seconds]   (needs OUTPUT_DIR; stop with stop_runner_monitor)
 start_runner_monitor() {
@@ -71,7 +77,8 @@ start_runner_monitor() {
             newest_log=$(find "$OUTPUT_DIR" -maxdepth 1 -name '*.log' ! -name 'runner-monitor.log' -exec ls -t {} + 2>/dev/null | head -n 1)
             {
                 echo "[monitor $(date -u +%H:%M:%S)] load: $(uptime | sed 's/.*load averages*: //')" \
-                    "| booted simulators: $(xcrun simctl list devices booted 2>/dev/null | grep -c Booted)"
+                    "| booted simulators: $(xcrun simctl list devices booted 2>/dev/null | grep -c Booted)" \
+                    "| top: $(runner_top_processes)"
                 if [[ -n "$newest_log" ]]; then
                     echo "[monitor] $(basename "$newest_log"): $(wc -l < "$newest_log" | tr -d ' ') lines," \
                         "last: $(tail -n 1 "$newest_log" | cut -c1-150)"
@@ -98,6 +105,25 @@ stop_runner_monitor() {
         wait "$RUNNER_MONITOR_PID" 2>/dev/null
         RUNNER_MONITOR_PID=""
     fi
+    return 0
+}
+
+# Frees the runner after a test step that failed or timed out. Leftover xcodebuild processes and
+# booted simulators keep the machine loaded, and the steps that follow (test report, artifact upload,
+# post-job cache) then crawl until the job limit cancels the job, which also loses its log.
+# CI only: it kills processes, so it does nothing outside GitHub Actions (which sets CI).
+cleanup_runner() {
+    if [[ -z "${CI:-}" ]]; then
+        echo "cleanup_runner: skipped (not running on CI)"
+        return 0
+    fi
+    echo "cleanup_runner: before: $(pgrep -x xcodebuild | wc -l | tr -d ' ') xcodebuild," \
+        "$(xcrun simctl list devices booted 2>/dev/null | grep -c Booted) booted simulators"
+    pkill -x xcodebuild 2>/dev/null
+    pkill -x xcresulttool 2>/dev/null
+    xcrun simctl shutdown all 2>/dev/null
+    echo "cleanup_runner: after: $(pgrep -x xcodebuild | wc -l | tr -d ' ') xcodebuild," \
+        "$(xcrun simctl list devices booted 2>/dev/null | grep -c Booted) booted simulators"
     return 0
 }
 

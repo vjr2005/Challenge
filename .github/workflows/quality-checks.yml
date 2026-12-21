@@ -107,9 +107,9 @@ jobs:
     runs-on: xcode-27
     needs: changes
     if: needs.changes.outputs.code == 'true'
-    # Setup <= 20 + test step <= 35 + report: the step limit must fire before this job limit, or the
-    # `always()` steps never run and no log is kept
-    timeout-minutes: 60
+    # Setup <= 20 + tests <= 35 + cleanup <= 5 + upload <= 5 + report <= 5: every step limit must fire
+    # before this job limit, or the `always()` steps never run and no log is kept
+    timeout-minutes: 75
 
     env:
       TUIST_TEST_DEVICE: iPhone 17 Pro
@@ -145,7 +145,16 @@ jobs:
             -resultBundlePath "$RESULT_BUNDLE_PATH" \
             -retry-tests-on-failure
 
+      - name: Release runner resources
+        if: always()
+        timeout-minutes: 5
+        continue-on-error: true
+        run: |
+          source Scripts/test-helpers.sh
+          cleanup_runner
+
       - name: Upload coverage data
+        timeout-minutes: 5
         uses: actions/upload-artifact@v7
         with:
           name: unit-snapshot-coverage
@@ -154,6 +163,7 @@ jobs:
 
       - name: Test report
         if: always()
+        timeout-minutes: 5
         uses: ./.github/actions/test-report
         with:
           title: Unit & Snapshot Test Results
@@ -212,9 +222,9 @@ jobs:
     runs-on: xcode-27
     needs: changes
     if: needs.changes.outputs.code == 'true'
-    # Setup <= 20 + test step <= 35 + report: the step limit must fire before this job limit, or the
-    # `always()` steps never run and no log is kept
-    timeout-minutes: 60
+    # Setup <= 20 + tests <= 35 + cleanup <= 5 + upload <= 5 + report <= 5: every step limit must fire
+    # before this job limit, or the `always()` steps never run and no log is kept
+    timeout-minutes: 75
 
     env:
       TUIST_TEST_DEVICE: iPhone 17 Pro
@@ -248,7 +258,16 @@ jobs:
             -retry-tests-on-failure \
             -test-repetition-relaunch-enabled YES
 
+      - name: Release runner resources
+        if: always()
+        timeout-minutes: 5
+        continue-on-error: true
+        run: |
+          source Scripts/test-helpers.sh
+          cleanup_runner
+
       - name: Upload coverage data
+        timeout-minutes: 5
         uses: actions/upload-artifact@v7
         with:
           name: ui-test-coverage
@@ -257,6 +276,7 @@ jobs:
 
       - name: Test report
         if: always()
+        timeout-minutes: 5
         uses: ./.github/actions/test-report
         with:
           title: UI Test Results

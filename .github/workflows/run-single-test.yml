@@ -25,9 +25,9 @@ jobs:
   run-test:
     name: "Run Test (${{ github.event.inputs.repeat-count }}x)"
     runs-on: xcode-27
-    # Setup <= 20 + test step <= 35 + upload, so the step limit fires before the job limit and the
-    # results are still uploaded
-    timeout-minutes: 60
+    # Setup <= 20 + test <= 35 + cleanup <= 5 + upload <= 5: every step limit must fire before this job
+    # limit, so the results are still uploaded
+    timeout-minutes: 75
 
     env:
       TUIST_TEST_DEVICE: iPhone 17 Pro
@@ -93,8 +93,17 @@ jobs:
             exit 1
           fi
 
+      - name: Release runner resources
+        if: always()
+        timeout-minutes: 5
+        continue-on-error: true
+        run: |
+          source Scripts/test-helpers.sh
+          cleanup_runner
+
       - name: Upload test results
         if: always()
+        timeout-minutes: 5
         uses: actions/upload-artifact@v7
         with:
           name: test-results
