@@ -13,13 +13,24 @@
 # cost of a fresh device from the cost of any boot; it refuses to use one that is already booted.
 #
 # Usage: diagnose-runner.sh [sample-seconds=600] [interval-seconds=30] [settle-seconds=120]
+# (sample-seconds is how long the first boot is observed.)
 # Environment:
 #   SIM_OS           iOS runtime version (default 27.0)
 #   SIM_DEVICE_TYPE  CoreSimulator device type suffix (default iPhone-17-Pro)
 #   SIM_DEVICE_NAME  name of an existing simulator to use instead of creating one (default: create)
 #   OUTPUT_DIR       where runner-diagnostic.log is written (default test_output)
+#   BOOTS            1 (default) or 2: with 2, boot the same simulator a second time after the first
+#                    shutdown, to tell the cost of a first boot from the cost of any boot
+#   STOP_WHEN_SETTLED  1 stops observing a boot as soon as the machine is idle again (at least 10% idle
+#                    CPU in two consecutive samples); 0 (default) observes for the whole time
+#   SECOND_BOOT_SECONDS  how long the second boot is observed (default 600)
+#   MAX_TOTAL_SECONDS  overall deadline, 0 = none (default). When it is reached the script stops
+#                    starting phases, cleans up, prints the summary and exits 3, so the log is kept
+#                    even when a simulator command is stuck
+#   COMMAND_TIMEOUT  seconds to wait for each `simctl boot` / `simctl shutdown` (default 900)
 #
-# Phases, in order: baseline, create (or select), boot, booted, shutdown, settled.
+# Phases, in order: baseline, create (or select), boot, booted, shutdown, settled and, with BOOTS=2,
+# boot2, booted2, shutdown2, settled2.
 # Every sample line shows the phase, the 1-minute load, the CPU usage right now, the time to reach
 # api.github.com and the processes using the most CPU. The end of the output summarizes the load per phase.
 
@@ -36,6 +47,11 @@ SIM_OS="${SIM_OS:-27.0}"
 SIM_DEVICE_TYPE="${SIM_DEVICE_TYPE:-iPhone-17-Pro}"
 SIM_DEVICE_NAME="${SIM_DEVICE_NAME:-}"
 OUTPUT_DIR="${OUTPUT_DIR:-test_output}"
+BOOTS="${BOOTS:-1}"
+STOP_WHEN_SETTLED="${STOP_WHEN_SETTLED:-0}"
+SECOND_BOOT_SECONDS="${SECOND_BOOT_SECONDS:-600}"
+MAX_TOTAL_SECONDS="${MAX_TOTAL_SECONDS:-0}"
+COMMAND_TIMEOUT="${COMMAND_TIMEOUT:-900}"
 
 for value in "$SAMPLE_SECONDS" "$INTERVAL" "$SETTLE_SECONDS"; do
     if ! [[ "$value" =~ ^[0-9]+$ ]]; then
@@ -54,6 +70,13 @@ if ! [[ "$SIM_OS" =~ ^[0-9]+(\.[0-9]+)*$ ]] || ! [[ "$SIM_DEVICE_TYPE" =~ ^[A-Za
     exit 2
 fi
 
+if ! [[ "$BOOTS" =~ ^[12]$ ]] || ! [[ "$STOP_WHEN_SETTLED" =~ ^[01]$ ]] \
+    || ! [[ "$SECOND_BOOT_SECONDS" =~ ^[0-9]+$ ]] || ! [[ "$MAX_TOTAL_SECONDS" =~ ^[0-9]+$ ]] \
+    || ! [[ "$COMMAND_TIMEOUT" =~ ^[1-9][0-9]*$ ]]; then
+    echo "Invalid BOOTS (1|2), STOP_WHEN_SETTLED (0|1), SECOND_BOOT_SECONDS, MAX_TOTAL_SECONDS or COMMAND_TIMEOUT" >&2
+    exit 2
+fi
+
 RUNTIME_ID="com.apple.CoreSimulator.SimRuntime.iOS-${SIM_OS//./-}"
 DEVICE_TYPE_ID="com.apple.CoreSimulator.SimDeviceType.${SIM_DEVICE_TYPE}"
 LOG_FILE="$OUTPUT_DIR/runner-diagnostic.log"
@@ -61,6 +84,10 @@ LOADS_FILE="$OUTPUT_DIR/runner-diagnostic-loads.txt"
 DEVICE_UDID=""
 DEVICE_CREATED="no"
 PHASE="baseline"
+LAST_IDLE=""
+SETTLED_AFTER=""
+RESULTS_TEXT=""
+
 
 mkdir -p "$OUTPUT_DIR"
 : > "$LOG_FILE"
@@ -87,19 +114,66 @@ network_probe() {
     curl -s -o /dev/null --max-time 10 -w '%{time_total}s' https://api.github.com 2>/dev/null || echo "fail"
 }
 
+# True once the overall deadline (MAX_TOTAL_SECONDS, 0 = none) has passed.
+deadline_reached() {
+    [[ "$MAX_TOTAL_SECONDS" -gt 0 && $SECONDS -ge "$MAX_TOTAL_SECONDS" ]]
+}
+
+# One sample; also leaves the idle CPU percent in LAST_IDLE ("" when it could not be read).
 sample() {
-    local load
+    local load usage
     load=$(load1)
-    log "phase=$PHASE load1=$load cpu: $(cpu_usage) net=$(network_probe) top: $(runner_top_processes)"
+    usage=$(cpu_usage)
+    LAST_IDLE=$(echo "$usage" | awk '{gsub("%", "", $6); print $6}')
+    log "phase=$PHASE load1=$load cpu: $usage net=$(network_probe) top: $(runner_top_processes)"
     echo "$PHASE $load" >> "$LOADS_FILE"
 }
 
 sample_for() {
     local end=$((SECONDS + $1))
-    while [[ $SECONDS -lt $end ]]; do
+    while [[ $SECONDS -lt $end ]] && ! deadline_reached; do
         sample
         sleep "$INTERVAL"
     done
+}
+
+# Samples for up to $1 seconds and records when the machine got idle again (at least 10% idle CPU in two
+# consecutive samples) in SETTLED_AFTER, or "" if it never did. With STOP_WHEN_SETTLED=1 it stops there.
+observe() {
+    local started=$SECONDS
+    local end=$((SECONDS + $1))
+    local streak=0
+    SETTLED_AFTER=""
+    while [[ $SECONDS -lt $end ]] && ! deadline_reached; do
+        sample
+        if [[ -n "$LAST_IDLE" ]] && awk -v idle="$LAST_IDLE" 'BEGIN { exit !(idle >= 10) }'; then
+            streak=$((streak + 1))
+        else
+            streak=0
+        fi
+        if [[ $streak -ge 2 && -z "$SETTLED_AFTER" ]]; then
+            SETTLED_AFTER=$((SECONDS - started))
+            log "machine idle again ($LAST_IDLE% idle CPU) after ${SETTLED_AFTER}s of observation"
+            [[ "$STOP_WHEN_SETTLED" == "1" ]] && return 0
+        fi
+        sleep "$INTERVAL"
+    done
+    return 0
+}
+
+# simctl with a time limit: a saturated runner can make boot or shutdown take minutes.
+simctl_timed() {
+    local label="$1"
+    shift
+    local start=$SECONDS
+    run_with_timeout "$COMMAND_TIMEOUT" xcrun simctl "$@"
+    local status=$?
+    if [[ $status -eq 124 ]]; then
+        log "simctl $label gave up after ${COMMAND_TIMEOUT}s (abandoned while still running)"
+    else
+        log "simctl $label took $((SECONDS - start))s (exit $status)"
+    fi
+    return $status
 }
 
 # Max and last 1-minute load per phase, in the order the phases ran.
@@ -110,13 +184,17 @@ summary() {
         { if ($2 + 0 > max[$1] + 0) max[$1] = $2; last[$1] = $2 }
         END { for (i = 1; i <= n; i++) printf "phase %-9s max load1 %s, last %s\n", order[i], max[order[i]], last[order[i]] }
     ' "$LOADS_FILE" | while IFS= read -r line; do log "$line"; done
+    if [[ -n "$RESULTS_TEXT" ]]; then
+        printf '%s' "$RESULTS_TEXT" | while IFS= read -r line; do log "$line"; done
+    fi
 }
 
 cleanup() {
     if [[ -n "$DEVICE_UDID" ]]; then
-        xcrun simctl shutdown "$DEVICE_UDID" >/dev/null 2>&1
+        # Short limits: this runs when the script is ending, possibly right after the deadline
+        run_with_timeout 120 xcrun simctl shutdown "$DEVICE_UDID"
         if [[ "$DEVICE_CREATED" == "yes" ]]; then
-            xcrun simctl delete "$DEVICE_UDID" >/dev/null 2>&1
+            run_with_timeout 60 xcrun simctl delete "$DEVICE_UDID"
             log "deleted simulator $DEVICE_UDID"
         else
             log "left simulator $DEVICE_UDID shut down (it was not created by this script)"
@@ -128,7 +206,7 @@ trap cleanup EXIT
 log "machine: $(sw_vers -productName) $(sw_vers -productVersion), $(sysctl -n hw.ncpu) CPUs, $(($(sysctl -n hw.memsize) / 1073741824)) GB RAM"
 log "$(xcodebuild -version | tr '\n' ' ')"
 log "disk free: $(df -h / | awk 'NR==2 {print $4}')"
-log "parameters: iOS $SIM_OS, sample ${SAMPLE_SECONDS}s every ${INTERVAL}s, settle ${SETTLE_SECONDS}s"
+log "parameters: iOS $SIM_OS, boots $BOOTS, first boot observed ${SAMPLE_SECONDS}s every ${INTERVAL}s (stop when settled: $STOP_WHEN_SETTLED), second boot ${SECOND_BOOT_SECONDS}s, settle ${SETTLE_SECONDS}s, deadline ${MAX_TOTAL_SECONDS}s, command timeout ${COMMAND_TIMEOUT}s"
 
 PHASE="baseline"
 sample
@@ -177,31 +255,58 @@ for d in json.load(sys.stdin)["devices"].get(runtime, []):
 fi
 sample
 
-PHASE="boot"
-START=$SECONDS
-xcrun simctl boot "$DEVICE_UDID" 2>&1 | tee -a "$LOG_FILE"
-log "simctl boot took $((SECONDS - START))s"
-START=$SECONDS
-SPRINGBOARD="no"
-while [[ $((SECONDS - START)) -lt 180 ]]; do
-    if simulator_springboard_running "$DEVICE_UDID"; then
-        SPRINGBOARD="yes"
-        break
+# Boots the device, waits for SpringBoard and observes the machine.
+# $1 label, $2 boot phase, $3 observed phase, $4 seconds to observe
+boot_cycle() {
+    local label="$1" boot_phase="$2" booted_phase="$3" observe_seconds="$4"
+    PHASE="$boot_phase"
+    simctl_timed "boot ($label)" boot "$DEVICE_UDID"
+    local start=$SECONDS
+    local springboard="no"
+    while [[ $((SECONDS - start)) -lt 180 ]] && ! deadline_reached; do
+        if run_with_timeout 20 simulator_springboard_running "$DEVICE_UDID"; then
+            springboard="yes"
+            break
+        fi
+        sleep 2
+    done
+    log "$label: SpringBoard running: $springboard after $((SECONDS - start))s"
+    sample
+    PHASE="$booted_phase"
+    local observe_start=$SECONDS
+    observe "$observe_seconds"
+    local observed=$((SECONDS - observe_start))
+    if [[ -n "$SETTLED_AFTER" ]]; then
+        RESULTS_TEXT="${RESULTS_TEXT}${label}: SpringBoard ${springboard}; idle CPU came back after ${SETTLED_AFTER}s of observation"$'\n'
+    else
+        RESULTS_TEXT="${RESULTS_TEXT}${label}: SpringBoard ${springboard}; the machine was NOT idle again in ${observed}s of observation (planned ${observe_seconds}s)"$'\n'
     fi
-    sleep 2
-done
-log "SpringBoard ready: $SPRINGBOARD after $((SECONDS - START))s"
-sample
+}
 
-PHASE="booted"
-sample_for "$SAMPLE_SECONDS"
+# $1 label, $2 shutdown phase, $3 settled phase
+shutdown_cycle() {
+    PHASE="$2"
+    local start=$SECONDS
+    simctl_timed "shutdown ($1)" shutdown "$DEVICE_UDID"
+    RESULTS_TEXT="${RESULTS_TEXT}$1: shutdown took $((SECONDS - start))s"$'\n'
+    PHASE="$3"
+    sample_for "$SETTLE_SECONDS"
+}
 
-PHASE="shutdown"
-START=$SECONDS
-xcrun simctl shutdown "$DEVICE_UDID" 2>&1 | tee -a "$LOG_FILE"
-log "simctl shutdown took $((SECONDS - START))s"
+boot_cycle "first boot" boot booted "$SAMPLE_SECONDS"
+shutdown_cycle "first boot" shutdown settled
 
-PHASE="settled"
-sample_for "$SETTLE_SECONDS"
+if [[ "$BOOTS" == "2" ]] && ! deadline_reached; then
+    boot_cycle "second boot" boot2 booted2 "$SECOND_BOOT_SECONDS"
+    shutdown_cycle "second boot" shutdown2 settled2
+fi
 
+INCOMPLETE="no"
+if deadline_reached; then
+    INCOMPLETE="yes"
+    log "DEADLINE of ${MAX_TOTAL_SECONDS}s reached: the diagnostic is INCOMPLETE"
+fi
 summary
+if [[ "$INCOMPLETE" == "yes" ]]; then
+    exit 3
+fi

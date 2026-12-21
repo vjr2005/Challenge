@@ -58,6 +58,26 @@ simulator_springboard_running() {
         | awk '$3 == "com.apple.SpringBoard" && $1 ~ /^[0-9]+$/ { found = 1 } END { exit !found }'
 }
 
+# Runs "$@" in the background and gives up after $1 seconds (exit status 124); otherwise returns its
+# exit status. macOS has no `timeout`, and on a saturated runner even `simctl` can take minutes.
+run_with_timeout() {
+    local limit="$1"
+    shift
+    "$@" >/dev/null 2>&1 &
+    local pid=$!
+    local waited=0
+    while kill -0 "$pid" 2>/dev/null; do
+        if [[ $waited -ge $limit ]]; then
+            kill "$pid" 2>/dev/null
+            wait "$pid" 2>/dev/null
+            return 124
+        fi
+        sleep 1
+        waited=$((waited + 1))
+    done
+    wait "$pid"
+}
+
 # Prints the 5 processes using the most CPU as "12.3%name 4.5%name ...".
 runner_top_processes() {
     ps -Ao pcpu=,comm= -r | head -n 5 | awk '{c=$1; $1=""; sub(/^ /, ""); n=split($0, p, "/"); printf "%s%%%s ", c, p[n]}'

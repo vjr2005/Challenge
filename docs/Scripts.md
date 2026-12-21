@@ -182,7 +182,7 @@ Run all test suites (unit, snapshot, and UI) with a merged xcresult:
 
 The script is split into two files:
 - `run-tests.sh` — project-specific orchestration (workspace, schemes)
-- `test-helpers.sh` — generic reusable functions (`run_tests`, `merge_xcresults`, `clean`, `start_runner_monitor` / `stop_runner_monitor`, `cleanup_runner`, `runner_top_processes`, `simulator_springboard_running`). `run_tests` returns xcodebuild's exit code; `start_runner_monitor` is opt-in (used by the CI test steps) and prints a periodic heartbeat to diagnose slow or stuck runners; `cleanup_runner` kills leftover xcodebuild processes and shuts down simulators, and does nothing outside CI
+- `test-helpers.sh` — generic reusable functions (`run_tests`, `merge_xcresults`, `clean`, `start_runner_monitor` / `stop_runner_monitor`, `cleanup_runner`, `runner_top_processes`, `simulator_springboard_running`, `run_with_timeout`). `run_tests` returns xcodebuild's exit code; `start_runner_monitor` is opt-in (used by the CI test steps) and prints a periodic heartbeat to diagnose slow or stuck runners; `cleanup_runner` kills leftover xcodebuild processes and shuts down simulators, and does nothing outside CI
 
 xcresult bundles stay in DerivedData (via `-derivedDataPath`) so that Xcode build log references (`x-xcode-log://`) resolve correctly when opened in Report Navigator.
 
@@ -223,7 +223,7 @@ The `Scripts/CI/` directory contains report generation scripts used by GitHub Ac
 | `coverage-report.js` | Node.js | Merges coverage data, generates coverage table, checks threshold |
 | `periphery-summary.js` | Node.js | Parses Periphery output, generates markdown table of unused code |
 | `wait-for-simulator.sh` | Bash | Waits until a booted simulator is usable (SpringBoard running and idle CPU) or fails with diagnostics; used by the setup action (see [CI](CI.md#simulator-readiness)) |
-| `diagnose-runner.sh` | Bash | Boots a throwaway simulator and samples load, CPU and network per phase to diagnose a slow or stuck runner (see [CI](CI.md#diagnose-runner)); also safe to run locally |
+| `diagnose-runner.sh` | Bash | Boots a throwaway simulator (once or twice) and samples load, CPU and network per phase to diagnose a slow or stuck runner; it has its own deadline and bounds every simulator command (see [CI](CI.md#diagnose-runner)); also safe to run locally |
 | `detect-code-changes.sh` | Bash | Reads changed file paths from stdin and prints `true` unless all of them are documentation (`*.md`, `docs/**`, `.claude/**`) |
 
 Workflows capture stdout and handle GitHub-specific plumbing (`GITHUB_STEP_SUMMARY`, `GITHUB_OUTPUT`, PR comments) separately. See [CI](CI.md) for details.

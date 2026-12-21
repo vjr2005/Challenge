@@ -2,12 +2,13 @@ name: Diagnose Runner
 
 # Boots a simulator on the runner and samples its load, with no build and no tests, to tell a slow
 # or overloaded runner image (see actions/runner-images#15553) from a problem in this project.
-# It always ends by itself, so its log is kept (the log of a job cancelled by its time limit is lost).
+# It always ends by itself, so its log is kept (the log of a job cancelled by its time limit is lost):
+# the script has its own deadline and bounds every simulator command.
 
 on:
   # TEMPORARY: a workflow that is not on the default branch cannot be dispatched by hand, so it also
-  # runs when this branch changes the diagnostic itself (with the default inputs). Remove this trigger
-  # before merging; `workflow_dispatch` is the permanent one.
+  # runs when this branch changes the diagnostic itself (the two-boot experiment, see the matrix).
+  # Remove this trigger before merging; `workflow_dispatch` is the permanent one.
   push:
     branches: [chore/xcode-27.3]
     paths:
@@ -27,8 +28,12 @@ on:
         description: "iOS simulator runtime (e.g., 27.0)"
         required: false
         default: "27.0"
+      boots:
+        description: "1 boots the simulator once; 2 boots it a second time after the first shutdown and stops each boot once the machine is idle again"
+        required: false
+        default: "1"
       sample-minutes:
-        description: "Minutes to sample with the simulator booted"
+        description: "Minutes to observe the first boot"
         required: false
         default: "10"
 
@@ -41,19 +46,22 @@ permissions:
 
 jobs:
   diagnose:
-    name: Diagnose runner (Xcode ${{ matrix.xcode }}, ${{ matrix.device == '' && 'new simulator' || matrix.device }})
+    name: Diagnose runner (Xcode ${{ matrix.xcode }}, ${{ matrix.device == '' && 'new simulator' || matrix.device }}, ${{ matrix.boots }} boot(s))
     runs-on: xcode-27
-    # Select Xcode <= 5 + diagnostic <= 30 + upload <= 5
-    timeout-minutes: 40
+    # Select Xcode <= 5 + diagnostic <= 90 + upload <= 5. The script ends itself at 75 minutes; the last
+    # phase it can still start then costs at most one shutdown (10) plus the final cleanup (3).
+    timeout-minutes: 105
 
-    # A manual run diagnoses the chosen variant. A push (temporary trigger) runs the four variants side
-    # by side on separate runners: Xcode 27.3 vs 27.1 (the image default; 27.3 updates the shared
-    # CoreSimulator), each with a new simulator and with an existing one from the image (a new device
-    # pays its first-boot work on a runner with 3 CPUs).
+    # A manual run diagnoses the chosen variant. A push (temporary trigger) runs the two-boot
+    # experiment: the first boot is observed for up to 30 minutes (stopping if the machine gets idle
+    # again), then the simulator is shut down and booted a second time. The earlier four-variant run
+    # (Xcode 27.3 and 27.1, new and existing simulator) saturated the runner in every variant.
+    # The question: once a first boot has finished its work, is a second boot light? If it is, a cached
+    # simulator could skip the first-boot cost.
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(github.event_name == 'workflow_dispatch' && format('[{{"xcode":"{0}","device":"{1}"}}]', inputs.xcode-version, inputs.device-name) || '[{"xcode":"27.3","device":""},{"xcode":"27.1","device":""},{"xcode":"27.3","device":"iPhone 17"},{"xcode":"27.1","device":"iPhone 17"}]') }}
+        include: ${{ fromJSON(github.event_name == 'workflow_dispatch' && format('[{{"xcode":"{0}","device":"{1}","boots":"{2}","minutes":"{3}"}}]', inputs.xcode-version, inputs.device-name, inputs.boots, inputs.sample-minutes) || '[{"xcode":"27.3","device":"","boots":"2","minutes":"30"}]') }}
 
     steps:
       - name: Checkout
@@ -78,11 +86,17 @@ jobs:
           xcodebuild -version
 
       - name: Diagnose runner
-        timeout-minutes: 30
+        timeout-minutes: 90
         env:
           SIM_OS: ${{ inputs.ios-version || '27.0' }}
           SIM_DEVICE_NAME: ${{ matrix.device }}
-          SAMPLE_MINUTES: ${{ inputs.sample-minutes || '10' }}
+          BOOTS: ${{ matrix.boots }}
+          STOP_WHEN_SETTLED: ${{ matrix.boots == '2' && '1' || '0' }}
+          SAMPLE_MINUTES: ${{ matrix.minutes }}
+          # The script ends itself well before the 90-minute step limit, so a stuck simulator command
+          # cannot cost the log
+          MAX_TOTAL_SECONDS: "4500"
+          COMMAND_TIMEOUT: "600"
           OUTPUT_DIR: test_output
         run: |
           if ! [[ "$SAMPLE_MINUTES" =~ ^[0-9]+$ ]]; then
@@ -97,6 +111,6 @@ jobs:
         continue-on-error: true
         uses: actions/upload-artifact@v7
         with:
-          name: runner-diagnostic-${{ matrix.xcode }}-${{ matrix.device == '' && 'new' || 'existing' }}
+          name: runner-diagnostic-${{ matrix.xcode }}-${{ matrix.device == '' && 'new' || 'existing' }}-${{ matrix.boots }}boot
           path: test_output
           retention-days: 7

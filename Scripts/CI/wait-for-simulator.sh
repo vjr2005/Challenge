@@ -46,26 +46,6 @@ springboard_ready() {
     simulator_springboard_running "$UDID"
 }
 
-# macOS has no `timeout`: run the command in the background and give up after $1 seconds.
-# Under saturation even `simctl spawn` can take minutes, which would stall the whole loop.
-run_with_timeout() {
-    local limit="$1"
-    shift
-    "$@" >/dev/null 2>&1 &
-    local pid=$!
-    local waited=0
-    while kill -0 "$pid" 2>/dev/null; do
-        if [[ $waited -ge $limit ]]; then
-            kill "$pid" 2>/dev/null
-            wait "$pid" 2>/dev/null
-            return 124
-        fi
-        sleep 1
-        waited=$((waited + 1))
-    done
-    wait "$pid"
-}
-
 # CPU idle percent right now ("?" when it cannot be read).
 cpu_idle() {
     local idle

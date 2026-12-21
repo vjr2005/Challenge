@@ -175,15 +175,18 @@ A separate workflow (`.github/workflows/diagnose-runner.yml`) checks whether a s
 | `xcode-version` | `27.3` | Xcode to select (`/Applications/Xcode_<version>.app`); `27.1` is the image default, useful to compare |
 | `device-name` | empty | Name of an existing simulator to boot (e.g. `iPhone 17`); empty creates a new one. An existing device is never deleted, and one that is already booted is refused |
 | `ios-version` | `27.0` | iOS simulator runtime |
-| `sample-minutes` | `10` | Minutes to sample with the simulator booted |
+| `boots` | `1` | `2` boots the simulator a second time after the first shutdown and stops observing each boot as soon as the machine is idle again (at least 10% idle CPU in two consecutive samples) |
+| `sample-minutes` | `10` | Minutes to observe the first boot |
 
 ### Behavior
 
-Phases, in order: `baseline`, `create` (or `select` for an existing device), `boot`, `booted`, `shutdown`, `settled` (2 minutes after shutting down). Every sample prints the 1-minute load average, the CPU usage at that moment (the load average lags by about a minute), the time to reach `api.github.com` (to tell a loaded machine from a stalled network) and the processes using the most CPU. The end of the log summarizes the load per phase. The same files are uploaded as the `runner-diagnostic` artifact.
+Phases, in order: `baseline`, `create` (or `select` for an existing device), `boot`, `booted`, `shutdown`, `settled` (2 minutes after shutting down) and, with `boots` = 2, `boot2`, `booted2`, `shutdown2`, `settled2`. The summary also says, per boot, whether SpringBoard came up, how long the machine took to be idle again (or that it never was) and how long each shutdown took. Every sample prints the 1-minute load average, the CPU usage at that moment (the load average lags by about a minute), the time to reach `api.github.com` (to tell a loaded machine from a stalled network) and the processes using the most CPU. The end of the log summarizes the load per phase. The same files are uploaded as the `runner-diagnostic` artifact.
 
-The workflow also has a temporary `push` trigger (this branch, only when the diagnostic changes) because a workflow that is not on the default branch cannot be dispatched by hand. A push runs four variants side by side on separate runners: Xcode 27.3 and 27.1, each with a new simulator and with an existing `iPhone 17` from the image. Remove that trigger before merging.
+The script always ends by itself: it has an overall deadline (`MAX_TOTAL_SECONDS`) and a time limit for every `simctl boot` and `simctl shutdown` (`COMMAND_TIMEOUT`), because under saturation a shutdown took from 14 s to almost 10 minutes, and a job cancelled by its time limit loses its log. If the deadline is reached the summary is still printed and the script exits with status 3.
 
-How to read it: a load that stays very high while the simulator is booted and does not settle after the shutdown points to the image (actions/runner-images#15553); a load that settles points elsewhere. Booting a fresh simulator raises the load a lot (in a local test it went from about 5 to over 250 on an 8-CPU Mac), so compare the `booted` and `settled` phases against `baseline` and look at whether it settles, not at the peak alone.
+The workflow also has a temporary `push` trigger (this branch, only when the diagnostic changes) because a workflow that is not on the default branch cannot be dispatched by hand. A push runs the two-boot experiment (Xcode 27.3, new simulator, first boot observed for up to 30 minutes). Remove that trigger before merging.
+
+How to read it: a load that stays very high while the simulator is booted and does not settle after the shutdown points to the image (actions/runner-images#15553); a load that settles points elsewhere. With two boots, compare the time each boot took to be idle again: if the second is light after a first one that finished its work, the cost is the first boot of a device, and a cached simulator could skip it. Booting a fresh simulator raises the load a lot (in a local test it went from about 5 to over 250 on an 8-CPU Mac), so compare the `booted` and `settled` phases against `baseline` and look at whether it settles, not at the peak alone.
 
 ## Clear Caches
 
