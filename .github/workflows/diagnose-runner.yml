@@ -5,6 +5,14 @@ name: Diagnose Runner
 # It always ends by itself, so its log is kept (the log of a job cancelled by its time limit is lost).
 
 on:
+  # TEMPORARY: a workflow that is not on the default branch cannot be dispatched by hand, so it also
+  # runs when this branch changes the diagnostic itself (with the default inputs). Remove this trigger
+  # before merging; `workflow_dispatch` is the permanent one.
+  push:
+    branches: [chore/xcode-27.3]
+    paths:
+      - .github/workflows/diagnose-runner.yml
+      - Scripts/CI/diagnose-runner.sh
   workflow_dispatch:
     inputs:
       xcode-version:
@@ -41,7 +49,7 @@ jobs:
       - name: Select Xcode
         timeout-minutes: 5
         env:
-          XCODE_VERSION: ${{ inputs.xcode-version }}
+          XCODE_VERSION: ${{ inputs.xcode-version || '27.3' }}
         run: |
           if ! [[ "$XCODE_VERSION" =~ ^[0-9]+(\.[0-9]+)*$ ]]; then
             echo "::error::Invalid Xcode version: $XCODE_VERSION"
@@ -59,8 +67,8 @@ jobs:
       - name: Diagnose runner
         timeout-minutes: 30
         env:
-          SIM_OS: ${{ inputs.ios-version }}
-          SAMPLE_MINUTES: ${{ inputs.sample-minutes }}
+          SIM_OS: ${{ inputs.ios-version || '27.0' }}
+          SAMPLE_MINUTES: ${{ inputs.sample-minutes || '10' }}
           OUTPUT_DIR: test_output
         run: |
           if ! [[ "$SAMPLE_MINUTES" =~ ^[0-9]+$ ]]; then
