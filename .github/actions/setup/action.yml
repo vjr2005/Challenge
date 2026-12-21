@@ -17,6 +17,10 @@ inputs:
     description: Module integration strategy (spm or framework)
     required: false
     default: framework
+  simulator-ready-timeout:
+    description: Seconds to wait for the booted simulator to be usable before failing the job (see Scripts/CI/wait-for-simulator.sh)
+    required: false
+    default: "900"
 
 runs:
   using: composite
@@ -71,22 +75,28 @@ runs:
 
     # Simulator Readiness Strategy
     #
-    # A simulator is only ready to launch apps when SpringBoard is running.
-    # Just reaching the "Booted" device state is not enough — system services
-    # may still be initializing, which causes "Timed out while acquiring
-    # background assertion" crashes in UI tests.
+    # A simulator is only ready to launch apps when SpringBoard is running, and it is only worth using
+    # when the runner still has CPU to spare. Just reaching the "Booted" device state is not enough:
+    # system services may still be initializing, which causes "Timed out while acquiring background
+    # assertion" crashes in UI tests, and on the xcode-27 image a booted simulator can keep the runner
+    # at 0% idle CPU for more than 10 minutes (actions/runner-images#15553).
     #
     # We use a two-layer approach:
     #
-    #   Layer 1 (here): Poll for SpringBoard via launchctl. This confirms
-    #   the simulator can actually launch apps. Polls every 2s with a 60s
-    #   timeout. If SpringBoard is not detected in time, the step continues
-    #   anyway — Layer 2 handles the failure.
+    #   Layer 1 (here): Scripts/CI/wait-for-simulator.sh waits until SpringBoard is running AND the
+    #   machine is at least 10% idle (two consecutive samples). If that does not happen within
+    #   `simulator-ready-timeout` (default 15 min, about a healthy run's slow boot plus margin) the job
+    #   FAILS here, with the samples in the log, instead of burning the whole job on a saturated runner
+    #   (a job cancelled by its time limit loses its log).
     #
     #   Layer 2 (workflow): UI tests use -retry-tests-on-failure with
     #   -test-repetition-relaunch-enabled YES. If a test crashes due to a
     #   simulator that wasn't fully ready, xcodebuild relaunches the app
     #   and retries the failed test once.
+    #
+    # SpringBoard is detected with `launchctl list` (see simulator_springboard_running in
+    # Scripts/test-helpers.sh). The previous probe, `launchctl print system`, never matches on iOS 27, so
+    # the old 60-second wait could not succeed and only spent time.
     #
     # Why not xcrun simctl bootstatus?
     #   It blocks until the simulator reports "fully booted", but on CI
@@ -94,9 +104,8 @@ runs:
     #   services never start in the headless CI environment.
     #
     # Why not sleep N?
-    #   A fixed delay is a guess. On fast runners 5s is enough; on slow
-    #   runners it's not. Polling for SpringBoard adapts to actual boot
-    #   time and exits as soon as the simulator is ready.
+    #   A fixed delay is a guess. Polling adapts to the actual boot time and
+    #   exits as soon as the simulator is ready.
     - name: Prepare simulator
       shell: bash
       run: |
@@ -126,18 +135,9 @@ runs:
         if [ -n "$DEVICE_UDID" ]; then
           echo "Booting simulator: $DEVICE_UDID"
           xcrun simctl boot "$DEVICE_UDID"
-          echo "Waiting for SpringBoard (max 60s)..."
-          ELAPSED=0
-          while [ $ELAPSED -lt 60 ]; do
-            if xcrun simctl spawn "$DEVICE_UDID" launchctl print system 2>/dev/null | grep -q "com.apple.SpringBoard"; then
-              echo "Simulator ready after ${ELAPSED}s"
-              break
-            fi
-            sleep 2
-            ELAPSED=$((ELAPSED + 2))
-          done
-          if [ $ELAPSED -ge 60 ]; then
-            echo "Warning: SpringBoard not detected after 60s, continuing anyway"
+          if ! Scripts/CI/wait-for-simulator.sh "$DEVICE_UDID" "${{ inputs.simulator-ready-timeout }}"; then
+            xcrun simctl shutdown "$DEVICE_UDID"
+            exit 1
           fi
         else
           echo "Warning: Target simulator not found, will rely on Tuist to create it"

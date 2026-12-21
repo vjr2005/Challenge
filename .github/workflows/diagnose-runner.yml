@@ -19,6 +19,10 @@ on:
         description: "Xcode version to select (e.g., 27.3 or 27.1, the image default)"
         required: false
         default: "27.3"
+      device-name:
+        description: "Name of an existing simulator to boot (e.g., iPhone 17); empty creates a new one"
+        required: false
+        default: ""
       ios-version:
         description: "iOS simulator runtime (e.g., 27.0)"
         required: false
@@ -37,10 +41,19 @@ permissions:
 
 jobs:
   diagnose:
-    name: Diagnose runner
+    name: Diagnose runner (Xcode ${{ matrix.xcode }}, ${{ matrix.device == '' && 'new simulator' || matrix.device }})
     runs-on: xcode-27
     # Select Xcode <= 5 + diagnostic <= 30 + upload <= 5
     timeout-minutes: 40
+
+    # A manual run diagnoses the chosen variant. A push (temporary trigger) runs the four variants side
+    # by side on separate runners: Xcode 27.3 vs 27.1 (the image default; 27.3 updates the shared
+    # CoreSimulator), each with a new simulator and with an existing one from the image (a new device
+    # pays its first-boot work on a runner with 3 CPUs).
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(github.event_name == 'workflow_dispatch' && format('[{{"xcode":"{0}","device":"{1}"}}]', inputs.xcode-version, inputs.device-name) || '[{"xcode":"27.3","device":""},{"xcode":"27.1","device":""},{"xcode":"27.3","device":"iPhone 17"},{"xcode":"27.1","device":"iPhone 17"}]') }}
 
     steps:
       - name: Checkout
@@ -49,7 +62,7 @@ jobs:
       - name: Select Xcode
         timeout-minutes: 5
         env:
-          XCODE_VERSION: ${{ inputs.xcode-version || '27.3' }}
+          XCODE_VERSION: ${{ matrix.xcode }}
         run: |
           if ! [[ "$XCODE_VERSION" =~ ^[0-9]+(\.[0-9]+)*$ ]]; then
             echo "::error::Invalid Xcode version: $XCODE_VERSION"
@@ -68,6 +81,7 @@ jobs:
         timeout-minutes: 30
         env:
           SIM_OS: ${{ inputs.ios-version || '27.0' }}
+          SIM_DEVICE_NAME: ${{ matrix.device }}
           SAMPLE_MINUTES: ${{ inputs.sample-minutes || '10' }}
           OUTPUT_DIR: test_output
         run: |
@@ -83,6 +97,6 @@ jobs:
         continue-on-error: true
         uses: actions/upload-artifact@v7
         with:
-          name: runner-diagnostic
+          name: runner-diagnostic-${{ matrix.xcode }}-${{ matrix.device == '' && 'new' || 'existing' }}
           path: test_output
           retention-days: 7

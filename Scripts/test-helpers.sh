@@ -50,6 +50,14 @@ run_tests() {
     return $test_exit
 }
 
+# True when SpringBoard is running inside the simulator given as $1 (its UDID).
+# `launchctl print system` does not list SpringBoard on iOS 27, so a probe based on it never matches;
+# `launchctl list` shows it with its PID ("-" in the first column when it is not running).
+simulator_springboard_running() {
+    xcrun simctl spawn "$1" launchctl list 2>/dev/null \
+        | awk '$3 == "com.apple.SpringBoard" && $1 ~ /^[0-9]+$/ { found = 1 } END { exit !found }'
+}
+
 # Prints the 5 processes using the most CPU as "12.3%name 4.5%name ...".
 runner_top_processes() {
     ps -Ao pcpu=,comm= -r | head -n 5 | awk '{c=$1; $1=""; sub(/^ /, ""); n=split($0, p, "/"); printf "%s%%%s ", c, p[n]}'

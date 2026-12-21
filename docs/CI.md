@@ -173,12 +173,15 @@ A separate workflow (`.github/workflows/diagnose-runner.yml`) checks whether a s
 | Input | Default | Description |
 |-------|---------|-------------|
 | `xcode-version` | `27.3` | Xcode to select (`/Applications/Xcode_<version>.app`); `27.1` is the image default, useful to compare |
-| `ios-version` | `27.0` | iOS simulator runtime to create |
+| `device-name` | empty | Name of an existing simulator to boot (e.g. `iPhone 17`); empty creates a new one. An existing device is never deleted, and one that is already booted is refused |
+| `ios-version` | `27.0` | iOS simulator runtime |
 | `sample-minutes` | `10` | Minutes to sample with the simulator booted |
 
 ### Behavior
 
-Phases, in order: `baseline`, `create`, `boot`, `booted`, `shutdown`, `settled` (2 minutes after shutting down). Every sample prints the 1-minute load average, the CPU usage at that moment (the load average lags by about a minute), the time to reach `api.github.com` (to tell a loaded machine from a stalled network) and the processes using the most CPU. The end of the log summarizes the load per phase. The same files are uploaded as the `runner-diagnostic` artifact.
+Phases, in order: `baseline`, `create` (or `select` for an existing device), `boot`, `booted`, `shutdown`, `settled` (2 minutes after shutting down). Every sample prints the 1-minute load average, the CPU usage at that moment (the load average lags by about a minute), the time to reach `api.github.com` (to tell a loaded machine from a stalled network) and the processes using the most CPU. The end of the log summarizes the load per phase. The same files are uploaded as the `runner-diagnostic` artifact.
+
+The workflow also has a temporary `push` trigger (this branch, only when the diagnostic changes) because a workflow that is not on the default branch cannot be dispatched by hand. A push runs four variants side by side on separate runners: Xcode 27.3 and 27.1, each with a new simulator and with an existing `iPhone 17` from the image. Remove that trigger before merging.
 
 How to read it: a load that stays very high while the simulator is booted and does not settle after the shutdown points to the image (actions/runner-images#15553); a load that settles points elsewhere. Booting a fresh simulator raises the load a lot (in a local test it went from about 5 to over 250 on an 8-CPU Mac), so compare the `booted` and `settled` phases against `baseline` and look at whether it settles, not at the peak alone.
 
@@ -252,15 +255,28 @@ After pushing the workflow file, configure the repository:
 - **Concurrency group**: Concurrent runs on the same branch are cancelled automatically, saving CI minutes.
 - **Step summaries**: Test failures and Periphery results write to `GITHUB_STEP_SUMMARY` so feedback is visible on every run. PR comment steps reuse the summary output instead of duplicating markdown generation logic.
 - **Manual trigger**: `workflow_dispatch` allows running the full pipeline without creating a PR. PR-specific steps (comments) are skipped automatically.
-- **Test timeout**: Both test jobs have a 35-minute step timeout, a 20-minute setup timeout, 5-minute limits on the cleanup, upload and report steps, and a 75-minute job timeout, to prevent frozen tests from blocking the pipeline. Every step limit must stay below the job limit (20 + 35 + 5 + 5 + 5 < 75): when the job limit fires first, the `always()` steps never run and the run leaves no log. On runs cancelled by the job limit, the logs of the cancelled jobs could not be retrieved afterwards (empty `gh run view --log`, 404 from the logs API) and no artifact was uploaded.
+- **Test timeout**: Both test jobs have a 35-minute step timeout, a 30-minute setup timeout (the simulator readiness gate alone can wait up to 15), 5-minute limits on the cleanup, upload and report steps, and an 85-minute job timeout, to prevent frozen tests from blocking the pipeline. Every step limit must stay below the job limit (30 + 35 + 5 + 5 + 5 < 85): when the job limit fires first, the `always()` steps never run and the run leaves no log. On runs cancelled by the job limit, the logs of the cancelled jobs could not be retrieved afterwards (empty `gh run view --log`, 404 from the logs API) and no artifact was uploaded.
 - **Runner monitor**: the test steps call `start_runner_monitor` (see `Scripts/test-helpers.sh`) before `run_tests`. It prints a heartbeat every 60 s (load average, booted simulators, the processes using the most CPU and the last xcodebuild line) to the live log and to `test_output/runner-monitor.log`, because `run_tests` only shows the last lines of xcodebuild and a hang otherwise looks like silence. The log is uploaded with the results when a job fails.
 - **Runner cleanup**: right after the test step, an `always()` step runs `cleanup_runner`, which kills leftover `xcodebuild`/`xcresulttool` processes and shuts down the simulators. A timed-out test step otherwise leaves the runner loaded, and the report, upload and post-job steps that follow crawl until the job limit cancels the job. It only acts on CI (it checks `CI`).
 - **Test retry**: Both test jobs use `-retry-tests-on-failure` to automatically retry failed tests once. Only the failed tests are re-executed, not the entire suite. UI tests additionally use `-test-repetition-relaunch-enabled YES` to relaunch the app between retries (necessary when a test crashes). This handles transient failures caused by CI resource pressure (e.g., timeouts, background assertion errors).
 - **Extracted report scripts**: Report generation logic (test results, coverage, Periphery) lives in standalone scripts under `Scripts/CI/`. Workflow YAML is a thin orchestration layer that captures stdout and writes to `GITHUB_STEP_SUMMARY` / `GITHUB_OUTPUT`. This enables local testing, proper IDE support (syntax highlighting, linting), and clean separation between report computation and GitHub Actions plumbing. See [Scripts](Scripts.md#ci-scripts) for details.
-- **Simulator readiness**: Simulator stability on CI requires a two-layer approach because no single mechanism guarantees 100% readiness:
-  - **Layer 1 — SpringBoard polling** (setup action): After booting the simulator, the setup action polls `launchctl print system` every 2s (up to 60s) until `com.apple.SpringBoard` appears. SpringBoard is the process that manages app launching — its presence confirms the simulator can actually run apps. This is more reliable than `sleep N` (which is a guess) and `xcrun simctl bootstatus` (which can hang indefinitely on CI runners).
-  - **Layer 2 — Test retry** (both jobs): If a test still fails due to a transient simulator issue, xcodebuild retries it once (see above).
-  - If Layer 1 times out (SpringBoard not detected after 60s), the step continues anyway and Layer 2 handles any resulting test failures. For local development, if the simulator becomes corrupted, use `./Scripts/reset-simulators.sh` (see [Scripts](Scripts.md#reset-simulators-script)).
+- **Simulator readiness**: the setup action fails the job when the booted simulator is not usable in time, and the test steps retry transient failures. See [Simulator Readiness](#simulator-readiness).
+
+## Simulator Readiness
+
+Simulator stability on CI needs two layers because no single mechanism guarantees readiness:
+
+- **Layer 1: readiness gate** (setup action). After booting the simulator, `Scripts/CI/wait-for-simulator.sh` waits until SpringBoard is running inside it **and** the machine is at least 10% idle (two consecutive samples, every 15 s). SpringBoard is detected with `launchctl list` (`simulator_springboard_running` in `Scripts/test-helpers.sh`). The CPU idle percentage is used instead of the load average, which lags by about a minute.
+  - If the simulator is not usable within `simulator-ready-timeout` (default 900 s), **the job fails right there**, with every sample in the log, and the simulator is shut down. Before, the step warned and continued, and the job then burned all its time limit on a saturated runner (a job cancelled by its time limit loses its log).
+  - The default is calibrated with data: in a healthy run (October, tests then ran normally) about 11 minutes passed between creating the simulator and starting the tests: about 5 min creating and configuring it and about 6 min in the old wait loop, whose probe could never match, so how long the simulator really needed is unknown. A saturated runner showed 0.0% idle CPU in every sample for more than 10 minutes. 15 minutes is therefore a margin over what a healthy run was seen to spend, not a measured boot time; the gate logs every sample so it can be tuned.
+  - The previous probe, `launchctl print system`, never matches on iOS 27 (checked on the 27.0 and 27.3 simulator runtimes: SpringBoard is not listed there), so the old 60-second wait could not succeed and only spent time.
+- **Layer 2: test retry** (both jobs). If a test still fails due to a transient simulator issue, xcodebuild retries it once (see *Test retry* above).
+
+Why not `xcrun simctl bootstatus`: it blocks until the simulator reports "fully booted", but on CI runners it can hang indefinitely. Why not `sleep N`: a fixed delay is a guess; polling adapts to the actual boot time.
+
+Known runner issue: on the `xcode-27` image (20261216) a booted simulator can keep the 3-vCPU runner at 0% idle CPU for more than 10 minutes (actions/runner-images#15553). The gate turns that into a fast failure with a log; [Diagnose Runner](#diagnose-runner) measures it. The setup action creates the simulator when the image lacks it: it boots it once to set English, shuts it down and boots it again, so a new device pays its first-boot work before the gate even starts. That was not changed.
+
+For local development, if the simulator becomes corrupted, use `./Scripts/reset-simulators.sh` (see [Scripts](Scripts.md#reset-simulators-script)).
 
 ## Production Tooling
 
