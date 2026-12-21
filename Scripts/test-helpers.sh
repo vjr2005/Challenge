@@ -50,6 +50,57 @@ run_tests() {
     return $test_exit
 }
 
+# Prints a heartbeat while tests run, so a stuck or overloaded runner is visible in the live
+# log and kept in "$OUTPUT_DIR/runner-monitor.log" (uploaded with the test results).
+# run_tests only shows the last lines of xcodebuild, so without this a hang looks like silence.
+# Each tick: load average, booted simulators and the last line of the newest xcodebuild log.
+# The monitor stops on its own when the shell exits (EXIT trap), including after `set -e` failures.
+# Usage: start_runner_monitor [interval-seconds]   (needs OUTPUT_DIR; stop with stop_runner_monitor)
+start_runner_monitor() {
+    local interval="${1:-60}"
+    local monitor_log="$OUTPUT_DIR/runner-monitor.log"
+    mkdir -p "$OUTPUT_DIR"
+
+    (
+        # Stop the sleeping child together with the loop, or it would keep the step's output open
+        local sleep_pid=""
+        trap '[[ -n "$sleep_pid" ]] && kill "$sleep_pid" 2>/dev/null; exit 0' TERM
+        while true; do
+            local newest_log
+            # find, not a glob: zsh aborts on a glob without matches
+            newest_log=$(find "$OUTPUT_DIR" -maxdepth 1 -name '*.log' ! -name 'runner-monitor.log' -exec ls -t {} + 2>/dev/null | head -n 1)
+            {
+                echo "[monitor $(date -u +%H:%M:%S)] load: $(uptime | sed 's/.*load averages*: //')" \
+                    "| booted simulators: $(xcrun simctl list devices booted 2>/dev/null | grep -c Booted)"
+                if [[ -n "$newest_log" ]]; then
+                    echo "[monitor] $(basename "$newest_log"): $(wc -l < "$newest_log" | tr -d ' ') lines," \
+                        "last: $(tail -n 1 "$newest_log" | cut -c1-150)"
+                fi
+            } | tee -a "$monitor_log"
+            sleep "$interval" &
+            sleep_pid=$!
+            wait "$sleep_pid"
+        done
+    ) < /dev/null &
+    RUNNER_MONITOR_PID=$!
+    # zsh runs an EXIT trap set inside a function when that function returns, not when the shell
+    # exits, which would stop the monitor immediately; zsh has its own shell-exit hook.
+    if [[ -n "${ZSH_VERSION:-}" ]]; then
+        zshexit_functions+=(stop_runner_monitor)
+    else
+        trap stop_runner_monitor EXIT
+    fi
+}
+
+stop_runner_monitor() {
+    if [[ -n "${RUNNER_MONITOR_PID:-}" ]]; then
+        kill "$RUNNER_MONITOR_PID" 2>/dev/null
+        wait "$RUNNER_MONITOR_PID" 2>/dev/null
+        RUNNER_MONITOR_PID=""
+    fi
+    return 0
+}
+
 # Merges two xcresult bundles.
 # Usage: merge_xcresults <xcresult_a> <xcresult_b>
 # Sets MERGED_XCRESULT_PATH to the result.

@@ -52,7 +52,7 @@ Both test jobs share common steps extracted into reusable composite actions:
 | Checkout | Clone the repository |
 | Setup environment | Composite action: Xcode, mise, caching, SPM, project generation, simulator boot |
 | Lint | `mise x -- swiftlint lint --strict --reporter github-actions-logging` over every module (`included` in `.swiftlint.yml`); any warning fails the job before the tests run |
-| Run unit and snapshot tests | Sources `Scripts/test-helpers.sh` and calls `run_tests` with `Challenge (Dev)` scheme, retry-on-failure (35 min timeout) |
+| Run unit and snapshot tests | Sources `Scripts/test-helpers.sh` and calls `run_tests` with `Challenge (Dev)` scheme, retry-on-failure (35 min step timeout) |
 | Upload coverage data | Uploads `.xcresult` bundle as artifact for coverage merging (1-day retention) |
 | Test report | Always: composite action that uploads `.xcresult` artifact (on failure), parses failures and retried tests, writes combined summary to Actions Summary and PR comment |
 | Detect dead code | `mise x -- periphery scan --skip-build` reusing the test build index (informational, never blocks CI) |
@@ -116,7 +116,7 @@ When tests fail, the corresponding job:
 
 <img src="screenshots/test-failure-comment.png" width="100%">
 
-The artifact uploads the `test_output` directory (not the bundle itself) so that the `.xcresult` directory name is preserved when extracted from the zip. To inspect failures, download the artifact, extract it, and open the `.xcresult` file in Xcode.
+The artifact also contains the full xcodebuild logs (`unit_snapshot.log`, `ui.log`) and `runner-monitor.log`. The artifact uploads the `test_output` directory (not the bundle itself) so that the `.xcresult` directory name is preserved when extracted from the zip. To inspect failures, download the artifact, extract it, and open the `.xcresult` file in Xcode.
 
 ## Periphery Results
 
@@ -156,7 +156,8 @@ Manual only: **Actions** > **Run Single Test** > **Run workflow**.
 - The scheme is auto-detected from the test target (`ChallengeUITests` for UI tests, `Challenge (Dev)` otherwise).
 - The workflow logs a pass/fail result per run and prints a summary at the end.
 - If **any** run fails, the workflow fails.
-- All `.xcresult` bundles are uploaded as a single artifact (`test-results`, 7-day retention) for post-mortem inspection.
+- All `.xcresult` bundles, the xcodebuild logs and `runner-monitor.log` are uploaded as a single artifact (`test-results`, 7-day retention) for post-mortem inspection.
+- The job allows 60 minutes (setup up to 20, test step up to 35) so the step limit fires before the job limit and the results are still uploaded.
 
 ## Clear Caches
 
@@ -228,7 +229,8 @@ After pushing the workflow file, configure the repository:
 - **Concurrency group**: Concurrent runs on the same branch are cancelled automatically, saving CI minutes.
 - **Step summaries**: Test failures and Periphery results write to `GITHUB_STEP_SUMMARY` so feedback is visible on every run. PR comment steps reuse the summary output instead of duplicating markdown generation logic.
 - **Manual trigger**: `workflow_dispatch` allows running the full pipeline without creating a PR. PR-specific steps (comments) are skipped automatically.
-- **Test timeout**: Both test jobs have a 35-minute step timeout (40-minute job timeout) to prevent frozen tests from blocking the pipeline. This accounts for ~20 min compilation + ~5 min test execution (up to ~10 min with retries).
+- **Test timeout**: Both test jobs have a 35-minute step timeout, a 20-minute setup timeout and a 60-minute job timeout to prevent frozen tests from blocking the pipeline. The step limits must stay below the job limit (20 + 35 + report < 60): when the job limit fires first, the `always()` steps (test report, log upload) never run and the run leaves no log. On a run cancelled by the job limit, the logs of the cancelled jobs could not be retrieved afterwards (empty `gh run view --log`, 404 from the logs API). This accounts for ~20 min compilation + ~5 min test execution (up to ~10 min with retries).
+- **Runner monitor**: the test steps call `start_runner_monitor` (see `Scripts/test-helpers.sh`) before `run_tests`. It prints a heartbeat every 60 s (load average, booted simulators, last xcodebuild line) to the live log and to `test_output/runner-monitor.log`, because `run_tests` only shows the last lines of xcodebuild and a hang otherwise looks like silence. The log is uploaded with the results when a job fails.
 - **Test retry**: Both test jobs use `-retry-tests-on-failure` to automatically retry failed tests once. Only the failed tests are re-executed, not the entire suite. UI tests additionally use `-test-repetition-relaunch-enabled YES` to relaunch the app between retries (necessary when a test crashes). This handles transient failures caused by CI resource pressure (e.g., timeouts, background assertion errors).
 - **Extracted report scripts**: Report generation logic (test results, coverage, Periphery) lives in standalone scripts under `Scripts/CI/`. Workflow YAML is a thin orchestration layer that captures stdout and writes to `GITHUB_STEP_SUMMARY` / `GITHUB_OUTPUT`. This enables local testing, proper IDE support (syntax highlighting, linting), and clean separation between report computation and GitHub Actions plumbing. See [Scripts](Scripts.md#ci-scripts) for details.
 - **Simulator readiness**: Simulator stability on CI requires a two-layer approach because no single mechanism guarantees 100% readiness:

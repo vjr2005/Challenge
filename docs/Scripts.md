@@ -182,7 +182,7 @@ Run all test suites (unit, snapshot, and UI) with a merged xcresult:
 
 The script is split into two files:
 - `run-tests.sh` — project-specific orchestration (workspace, schemes)
-- `test-helpers.sh` — generic reusable functions (`run_tests`, `merge_xcresults`, `clean`)
+- `test-helpers.sh` — generic reusable functions (`run_tests`, `merge_xcresults`, `clean`, `start_runner_monitor` / `stop_runner_monitor`). `run_tests` returns xcodebuild's exit code; `start_runner_monitor` is opt-in (used by the CI test steps) and prints a periodic heartbeat to diagnose slow or stuck runners
 
 xcresult bundles stay in DerivedData (via `-derivedDataPath`) so that Xcode build log references (`x-xcode-log://`) resolve correctly when opened in Report Navigator.
 
