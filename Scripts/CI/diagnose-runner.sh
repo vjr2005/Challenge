@@ -28,8 +28,13 @@
 #                    starting phases, cleans up, prints the summary and exits 3, so the log is kept
 #                    even when a simulator command is stuck
 #   COMMAND_TIMEOUT  seconds to wait for each `simctl boot` / `simctl shutdown` (default 900)
+#   WAIT_HOST_IDLE_SECONDS  before touching any simulator, wait up to this long until the machine itself
+#                    is idle (at least 80% idle CPU in two consecutive samples), 0 = do not wait
+#                    (default). A control: the runner is busy with its own start-up work at the
+#                    beginning of a job, which can be confused with the cost of the simulator's first boot
 #
-# Phases, in order: baseline, create (or select), boot, booted, shutdown, settled and, with BOOTS=2,
+# Phases, in order: baseline, prewait (only with WAIT_HOST_IDLE_SECONDS), create (or select), boot,
+# booted, shutdown, settled and, with BOOTS=2,
 # boot2, booted2, shutdown2, settled2.
 # Every sample line shows the phase, the 1-minute load, the CPU usage right now, the time to reach
 # api.github.com and the processes using the most CPU. The end of the output summarizes the load per phase.
@@ -52,6 +57,7 @@ STOP_WHEN_SETTLED="${STOP_WHEN_SETTLED:-0}"
 SECOND_BOOT_SECONDS="${SECOND_BOOT_SECONDS:-600}"
 MAX_TOTAL_SECONDS="${MAX_TOTAL_SECONDS:-0}"
 COMMAND_TIMEOUT="${COMMAND_TIMEOUT:-900}"
+WAIT_HOST_IDLE_SECONDS="${WAIT_HOST_IDLE_SECONDS:-0}"
 
 for value in "$SAMPLE_SECONDS" "$INTERVAL" "$SETTLE_SECONDS"; do
     if ! [[ "$value" =~ ^[0-9]+$ ]]; then
@@ -72,8 +78,8 @@ fi
 
 if ! [[ "$BOOTS" =~ ^[12]$ ]] || ! [[ "$STOP_WHEN_SETTLED" =~ ^[01]$ ]] \
     || ! [[ "$SECOND_BOOT_SECONDS" =~ ^[0-9]+$ ]] || ! [[ "$MAX_TOTAL_SECONDS" =~ ^[0-9]+$ ]] \
-    || ! [[ "$COMMAND_TIMEOUT" =~ ^[1-9][0-9]*$ ]]; then
-    echo "Invalid BOOTS (1|2), STOP_WHEN_SETTLED (0|1), SECOND_BOOT_SECONDS, MAX_TOTAL_SECONDS or COMMAND_TIMEOUT" >&2
+    || ! [[ "$COMMAND_TIMEOUT" =~ ^[1-9][0-9]*$ ]] || ! [[ "$WAIT_HOST_IDLE_SECONDS" =~ ^[0-9]+$ ]]; then
+    echo "Invalid BOOTS (1|2), STOP_WHEN_SETTLED (0|1), SECOND_BOOT_SECONDS, MAX_TOTAL_SECONDS, COMMAND_TIMEOUT or WAIT_HOST_IDLE_SECONDS" >&2
     exit 2
 fi
 
@@ -206,12 +212,40 @@ trap cleanup EXIT
 log "machine: $(sw_vers -productName) $(sw_vers -productVersion), $(sysctl -n hw.ncpu) CPUs, $(($(sysctl -n hw.memsize) / 1073741824)) GB RAM"
 log "$(xcodebuild -version | tr '\n' ' ')"
 log "disk free: $(df -h / | awk 'NR==2 {print $4}')"
-log "parameters: iOS $SIM_OS, boots $BOOTS, first boot observed ${SAMPLE_SECONDS}s every ${INTERVAL}s (stop when settled: $STOP_WHEN_SETTLED), second boot ${SECOND_BOOT_SECONDS}s, settle ${SETTLE_SECONDS}s, deadline ${MAX_TOTAL_SECONDS}s, command timeout ${COMMAND_TIMEOUT}s"
+log "parameters: iOS $SIM_OS, boots $BOOTS, first boot observed ${SAMPLE_SECONDS}s every ${INTERVAL}s (stop when settled: $STOP_WHEN_SETTLED), second boot ${SECOND_BOOT_SECONDS}s, settle ${SETTLE_SECONDS}s, deadline ${MAX_TOTAL_SECONDS}s, command timeout ${COMMAND_TIMEOUT}s, wait for idle host ${WAIT_HOST_IDLE_SECONDS}s"
 
 PHASE="baseline"
 sample
 sleep "$INTERVAL"
 sample
+
+# Control: let the machine finish its own start-up work before any simulator is touched
+if [[ "$WAIT_HOST_IDLE_SECONDS" -gt 0 ]]; then
+    PHASE="prewait"
+    WAIT_START=$SECONDS
+    HOST_STREAK=0
+    HOST_IDLE_AFTER=""
+    while [[ $((SECONDS - WAIT_START)) -lt "$WAIT_HOST_IDLE_SECONDS" ]] && ! deadline_reached; do
+        sample
+        if [[ -n "$LAST_IDLE" ]] && awk -v idle="$LAST_IDLE" 'BEGIN { exit !(idle >= 80) }'; then
+            HOST_STREAK=$((HOST_STREAK + 1))
+        else
+            HOST_STREAK=0
+        fi
+        if [[ $HOST_STREAK -ge 2 ]]; then
+            HOST_IDLE_AFTER=$((SECONDS - WAIT_START))
+            break
+        fi
+        sleep "$INTERVAL"
+    done
+    if [[ -n "$HOST_IDLE_AFTER" ]]; then
+        log "host idle (at least 80% idle CPU) after ${HOST_IDLE_AFTER}s of waiting, before touching any simulator"
+        RESULTS_TEXT="${RESULTS_TEXT}host: idle after ${HOST_IDLE_AFTER}s of waiting, before any simulator"$'\n'
+    else
+        log "host NOT idle after $((SECONDS - WAIT_START))s of waiting; continuing anyway"
+        RESULTS_TEXT="${RESULTS_TEXT}host: NOT idle after $((SECONDS - WAIT_START))s of waiting (planned ${WAIT_HOST_IDLE_SECONDS}s)"$'\n'
+    fi
+fi
 
 if [[ -z "$SIM_DEVICE_NAME" ]]; then
     PHASE="create"
@@ -255,6 +289,26 @@ for d in json.load(sys.stdin)["devices"].get(runtime, []):
 fi
 sample
 
+# Logs the language of the machine and the one stored in the device before it is ever booted. A new
+# device starts with the machine's language, so on an English runner the setup action's extra
+# "boot, set English, shut down" cycle may be unnecessary; this shows whether it is.
+log_device_language() {
+    local prefs="$HOME/Library/Developer/CoreSimulator/Devices/$DEVICE_UDID/data/Library/Preferences/.GlobalPreferences"
+    local host_languages host_locale device_languages device_locale
+    host_languages=$(defaults read -g AppleLanguages 2>/dev/null | tr -d '\n ')
+    host_locale=$(defaults read -g AppleLocale 2>/dev/null)
+    # Only read it when the file exists: for a missing path `defaults` falls back to the machine's own
+    # values, which would be reported as the device's
+    if [[ -f "$prefs.plist" ]]; then
+        device_languages=$(defaults read "$prefs" AppleLanguages 2>/dev/null | tr -d '\n ')
+        device_locale=$(defaults read "$prefs" AppleLocale 2>/dev/null)
+    else
+        device_languages="no-preferences-file"
+        device_locale=""
+    fi
+    log "language before first boot: machine ${host_languages:-unknown} ${host_locale:-unknown}; device ${device_languages:-unknown} ${device_locale:-unknown}"
+}
+
 # Boots the device, waits for SpringBoard and observes the machine.
 # $1 label, $2 boot phase, $3 observed phase, $4 seconds to observe
 boot_cycle() {
@@ -293,6 +347,7 @@ shutdown_cycle() {
     sample_for "$SETTLE_SECONDS"
 }
 
+log_device_language
 boot_cycle "first boot" boot booted "$SAMPLE_SECONDS"
 shutdown_cycle "first boot" shutdown settled
 
