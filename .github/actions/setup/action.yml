@@ -9,7 +9,7 @@ inputs:
   os:
     description: Simulator iOS version
     required: false
-    default: "27.0"
+    default: "27.2"
   derived-data-prefix:
     description: Cache key prefix for DerivedData (e.g., unit, ui)
     required: true

@@ -200,7 +200,7 @@ Runs unit+snapshot tests first, then UI tests. Output streams to the terminal vi
 
 ### Parallel Mode
 
-Reuses an existing "iPhone 17 Pro (Tests Clone)" simulator if one exists with iOS 27.0; otherwise creates one with English locale and keeps it for future runs. Output is redirected to log files (use `tail -f test_output/unit_snapshot.log` to follow progress).
+Reuses an existing "iPhone 17 Pro (Tests Clone)" simulator if one exists with iOS 27.2; otherwise creates one with English locale and keeps it for future runs. Output is redirected to log files (use `tail -f test_output/unit_snapshot.log` to follow progress).
 
 ### Result Merging
 
@@ -223,7 +223,6 @@ The `Scripts/CI/` directory contains report generation scripts used by GitHub Ac
 | `coverage-report.js` | Node.js | Merges coverage data, generates coverage table, checks threshold |
 | `periphery-summary.js` | Node.js | Parses Periphery output, generates markdown table of unused code |
 | `wait-for-simulator.sh` | Bash | Waits until a booted simulator is usable (SpringBoard running and idle CPU) or fails with diagnostics; used by the setup action (see [CI](CI.md#simulator-readiness)) |
-| `diagnose-runner.sh` | Bash | Boots a throwaway simulator (once or twice) and samples load, CPU and network per phase to diagnose a slow or stuck runner; it has its own deadline and bounds every simulator command (see [CI](CI.md#diagnose-runner)); also safe to run locally |
 | `detect-code-changes.sh` | Bash | Reads changed file paths from stdin and prints `true` unless all of them are documentation (`*.md`, `docs/**`, `.claude/**`) |
 
 Workflows capture stdout and handle GitHub-specific plumbing (`GITHUB_STEP_SUMMARY`, `GITHUB_OUTPUT`, PR comments) separately. See [CI](CI.md) for details.

@@ -11,7 +11,6 @@ The project uses [GitHub Actions](https://github.com/features/actions) to run qu
 | `pull_request` | Quality Checks | Automatically on every PR targeting `main` |
 | `workflow_dispatch` | Quality Checks | Manually from **Actions** > **Quality Checks** > **Run workflow** |
 | `workflow_dispatch` | [Run Single Test](#run-single-test) | Manually — runs a specific test N times to reproduce flaky failures |
-| `workflow_dispatch` | [Diagnose Runner](#diagnose-runner) | Manually — boots a simulator on the runner and samples its load, with no build and no tests |
 | `workflow_dispatch` | [Clear Caches](#clear-caches) | Manually — deletes the selected GitHub Actions caches |
 
 ### Jobs
@@ -160,35 +159,6 @@ Manual only: **Actions** > **Run Single Test** > **Run workflow**.
 - All `.xcresult` bundles, the xcodebuild logs and `runner-monitor.log` are uploaded as a single artifact (`test-results`, 7-day retention) for post-mortem inspection.
 - The job allows 60 minutes (setup up to 20, test step up to 35) so the step limit fires before the job limit and the results are still uploaded.
 
-## Diagnose Runner
-
-A separate workflow (`.github/workflows/diagnose-runner.yml`) checks whether a slow or stuck run comes from the runner image or from this project. It builds nothing and runs no tests: it selects Xcode, creates its own throwaway simulator, boots it and samples the machine with `Scripts/CI/diagnose-runner.sh`. It always ends by itself, so its job log is kept.
-
-### Trigger
-
-**Actions** > **Diagnose Runner** > **Run workflow**.
-
-### Inputs
-
-| Input | Default | Description |
-|-------|---------|-------------|
-| `xcode-version` | `27.3` | Xcode to select (`/Applications/Xcode_<version>.app`); `27.1` is the image default, useful to compare |
-| `device-name` | empty | Name of an existing simulator to boot (e.g. `iPhone 17`); empty creates a new one. An existing device is never deleted, and one that is already booted is refused |
-| `ios-version` | `27.0` | iOS simulator runtime |
-| `boots` | `1` | `2` boots the simulator a second time after the first shutdown and stops observing each boot as soon as the machine is idle again (at least 10% idle CPU in two consecutive samples) |
-| `sample-minutes` | `10` | Minutes to observe the first boot |
-| `host-idle-wait-minutes` | `0` | Minutes to wait for the runner itself to be idle (at least 80% idle CPU in two consecutive samples) before touching any simulator; `0` does not wait. A control: at the start of a job the runner is busy with its own start-up work (its load average was 74-120 and its CPU 10-35% idle at the first samples) |
-
-### Behavior
-
-Phases, in order: `baseline`, `prewait` (only with `host-idle-wait-minutes`), `create` (or `select` for an existing device), `boot`, `booted`, `shutdown`, `settled` (2 minutes after shutting down) and, with `boots` = 2, `boot2`, `booted2`, `shutdown2`, `settled2`. Before the first boot it also logs the language of the machine and the one stored in the new device: a new device starts with the machine's language, so on an English runner the setup action's extra "boot, set English, shut down" cycle may be unnecessary (not yet confirmed on CI). The summary also says, per boot, whether SpringBoard came up, how long the machine took to be idle again (or that it never was) and how long each shutdown took. Every sample prints the 1-minute load average, the CPU usage at that moment (the load average lags by about a minute), the time to reach `api.github.com` (to tell a loaded machine from a stalled network) and the processes using the most CPU. The end of the log summarizes the load per phase. The same files are uploaded as the `runner-diagnostic` artifact.
-
-The script always ends by itself: it has an overall deadline (`MAX_TOTAL_SECONDS`) and a time limit for every `simctl boot` and `simctl shutdown` (`COMMAND_TIMEOUT`), because under saturation a shutdown took from 14 s to almost 10 minutes, and a job cancelled by its time limit loses its log. If the deadline is reached the summary is still printed and the script exits with status 3.
-
-The workflow also has a temporary `push` trigger (this branch, only when the diagnostic changes) because a workflow that is not on the default branch cannot be dispatched by hand. A push runs the current control experiment (Xcode 27.3, wait up to 20 minutes for the runner to be idle, then a new simulator observed for up to 30 minutes). Remove that trigger before merging.
-
-How to read it: a load that stays very high while the simulator is booted and does not settle after the shutdown points to the image (actions/runner-images#15553); a load that settles points elsewhere. With two boots, compare the time each boot took to be idle again. In the first two-boot run (one sample) the first boot of a new simulator took about 17 minutes from `simctl boot` to an idle machine and the second boot of the same simulator about 5, but the second one also happened 20 minutes later, when the runner's own start-up work was over, so that run does not tell the device's first-boot cost from the runner's start-up cost. The `prewait` control separates them: if a new simulator booted on an idle runner is light, the cost was the runner's start-up; if it still takes about 17 minutes, it is the simulator's first boot. Booting a fresh simulator raises the load a lot (in a local test it went from about 5 to over 250 on an 8-CPU Mac), so compare the `booted` and `settled` phases against `baseline` and look at whether it settles, not at the peak alone.
-
 ## Clear Caches
 
 A separate workflow (`.github/workflows/clear-caches.yml`) deletes GitHub Actions caches on demand, for example when a stale DerivedData or Tuist cache causes build failures that do not reproduce locally.
@@ -250,7 +220,8 @@ After pushing the workflow file, configure the repository:
 ## Design Decisions
 
 - **Composite actions**: Shared steps are extracted into reusable composite actions (`.github/actions/setup/` and `.github/actions/test-report/`). Both test jobs invoke the test-report action with `if: always()` so it runs regardless of test outcome. The action handles artifact upload (on failure only), failure/retry detection, Actions Summary, and PR comments. This eliminates duplication between the unit+snapshot and UI test jobs.
-- **Xcode 27.3, simulator runtime iOS 27.0**: the `xcode-27` runner image (`xcode-27-arm64`, 20261216) installs Xcode 27.3 under `/Applications/Xcode_27.3.app` (`/Applications/Xcode.app` is the image default, 27.1) but its toolset sets `install_runtimes: none` for it, so there is no iOS 27.3 simulator runtime. Runtimes 27.0, 27.1 and 27.2 are installed. Tests therefore build with Xcode 27.3 and run on the iOS 27.0 runtime, where the committed snapshots were recorded (checked locally: the full module tests pass with Xcode 27.3 on iOS 27.0 with the original references; the iOS 27.3 runtime renders 7 Character snapshots differently). Do not raise `TUIST_TEST_OS` until the image ships the matching runtime and the snapshots are re-recorded.
+- **Xcode 27.3, simulator runtime iOS 27.2**: the `xcode-27` runner image (`xcode-27-arm64`, 20261216) installs Xcode 27.3 under `/Applications/Xcode_27.3.app` (`/Applications/Xcode.app` is the image default, 27.1) but its toolset sets `install_runtimes: none` for it, so there is no iOS 27.3 runtime. Of the installed runtimes (27.0, 27.1, 27.2) the **27.0 one is the broken one on this image**: GitHub staff wrote in actions/runner-images#15374 (17 Dec 2026) that it hangs `xcodebuild test` and loses the booted device, attributed it to the Xcode 27.3 RC added to the image, and recommended **using the 27.2 runtime instead of 27.0** (and a `timeout-minutes` on the test step) until it is fixed; #15553 measured the same (iOS 27.0 kept a 3-vCPU runner saturated for 20+ minutes, iOS 27.2 peaked and came down). Our own measurements on iOS 27.0 showed the runner at 0% idle CPU for about 17 minutes after booting a new simulator. Tests therefore build with Xcode 27.3 and run on iOS 27.2. The snapshots were recorded on 27.3, and 27.2 and 27.3 render them the same (checked locally: the full module tests pass on both), while the 27.0 runtime renders 7 Character snapshots differently. When the image ships the iOS 27.3 runtime, or #15374 and #15553 are closed, this can go back to a newer runtime; a runtime other than 27.2 and 27.3 needs the snapshots checked again.
+- **Jobs that never get a runner**: a macOS job can end after about 15 minutes with `The job was not acquired by Runner of type hosted even after multiple attempts`, no runner assigned and no steps. It is a GitHub capacity problem (actions/runner-images#15291, open and getting worse in December 2026, also on the `xcode-27` label), not a failure of the project: re-run the failed jobs (`gh run rerun <run-id> --failed`).
 - **Parallel jobs**: Unit+snapshot tests and UI tests run in separate macOS jobs to reduce total CI time. Total time = `max(unit+snapshot, UI)` instead of `sum()`.
 - **No `paths-ignore`**: skipping the whole workflow for documentation PRs would leave the required `Quality Gate` check unreported and block the merge. The workflow always runs; only the expensive jobs are skipped.
 - **Quality Gate**: A `xcode-27` job aggregates results from both test jobs, merges coverage data, and enforces the coverage threshold. It uses macOS because `xcresulttool merge` and `xccov` require Xcode tools. This is the single required status check for branch protection.
@@ -272,13 +243,13 @@ Simulator stability on CI needs two layers because no single mechanism guarantee
 
 - **Layer 1: readiness gate** (setup action). After booting the simulator, `Scripts/CI/wait-for-simulator.sh` waits until SpringBoard is running inside it **and** the machine is at least 10% idle (two consecutive samples, every 15 s). SpringBoard is detected with `launchctl list` (`simulator_springboard_running` in `Scripts/test-helpers.sh`). The CPU idle percentage is used instead of the load average, which lags by about a minute.
   - If the simulator is not usable within `simulator-ready-timeout` (default 900 s), **the job fails right there**, with every sample in the log, and the simulator is shut down. Before, the step warned and continued, and the job then burned all its time limit on a saturated runner (a job cancelled by its time limit loses its log).
-  - The default is calibrated with data: in a healthy run (October, tests then ran normally) about 11 minutes passed between creating the simulator and starting the tests: about 5 min creating and configuring it and about 6 min in the old wait loop, whose probe could never match, so how long the simulator really needed is unknown. A saturated runner showed 0.0% idle CPU in every sample for more than 10 minutes. 15 minutes is therefore a margin over what a healthy run was seen to spend, not a measured boot time; the gate logs every sample so it can be tuned.
+  - The default was not measured on the runtime CI uses now. On iOS 27.0 (the broken runtime, see above) a new simulator kept the runner at 0% idle CPU for about 17 minutes after booting and about 5 minutes on a second boot; in a healthy October run about 11 minutes passed between creating the simulator and starting the tests (5 creating and configuring it, 6 in the old wait loop, whose probe could never match). 15 minutes is a margin over that last figure, not a measured boot time for iOS 27.2; the gate logs every sample, so check the first runs on 27.2 and tune it.
   - The previous probe, `launchctl print system`, never matches on iOS 27 (checked on the 27.0 and 27.3 simulator runtimes: SpringBoard is not listed there), so the old 60-second wait could not succeed and only spent time.
 - **Layer 2: test retry** (both jobs). If a test still fails due to a transient simulator issue, xcodebuild retries it once (see *Test retry* above).
 
 Why not `xcrun simctl bootstatus`: it blocks until the simulator reports "fully booted", but on CI runners it can hang indefinitely. Why not `sleep N`: a fixed delay is a guess; polling adapts to the actual boot time.
 
-Known runner issue: on the `xcode-27` image (20261216) a booted simulator can keep the 3-vCPU runner at 0% idle CPU for more than 10 minutes (actions/runner-images#15553). The gate turns that into a fast failure with a log; [Diagnose Runner](#diagnose-runner) measures it. The setup action creates the simulator when the image lacks it: it boots it once to set English, shuts it down and boots it again, so a new device pays its first-boot work before the gate even starts. That was not changed.
+Known runner issue: on the `xcode-27` image (20261216) a booted iOS 27.0 simulator can keep the 3-vCPU runner at 0% idle CPU for 15+ minutes, and the runner can even lose its connection to GitHub (actions/runner-images#15553 and #15374); using the iOS 27.2 runtime is GitHub's recommended workaround (see the runtime note under *Design Decisions*). The gate turns a saturated runner into a fast failure with a log. The setup action creates the simulator when the image lacks it: it boots it once to set English, shuts it down and boots it again, so a new device pays its first-boot work before the gate even starts; a new device already starts with the machine's language, so that cycle may be unnecessary on an English runner (not confirmed on CI). That was not changed.
 
 For local development, if the simulator becomes corrupted, use `./Scripts/reset-simulators.sh` (see [Scripts](Scripts.md#reset-simulators-script)).
 

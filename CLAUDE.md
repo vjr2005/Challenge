@@ -22,7 +22,7 @@ This document defines the coding standards, architecture patterns, and developme
 >
 > **Before generating Swift code**, always consult the `/concurrency` and `/style-guide` skills to ensure compliance with project standards. **After generating code**, use the `/testing` skill to create corresponding tests.
 >
-> **After writing code, always verify compilation.** While developing, prefer the Xcode MCP when Xcode is open and approved (`XcodeRefreshCodeIssuesInFile`, `BuildProject`, `RunSomeTests`; see *Xcode Agentic Tooling*), otherwise use `xcodebuild`. **Before any commit or PR, the full module tests via `xcodebuild` are mandatory** (same as CI): `xcodebuild test -workspace Challenge.xcworkspace -scheme "Challenge (Dev)" -destination 'platform=iOS Simulator,name=iPhone 17 Pro,OS=27.0'`.
+> **After writing code, always verify compilation.** While developing, prefer the Xcode MCP when Xcode is open and approved (`XcodeRefreshCodeIssuesInFile`, `BuildProject`, `RunSomeTests`; see *Xcode Agentic Tooling*), otherwise use `xcodebuild`. **Before any commit or PR, the full module tests via `xcodebuild` are mandatory** (same as CI): `xcodebuild test -workspace Challenge.xcworkspace -scheme "Challenge (Dev)" -destination 'platform=iOS Simulator,name=iPhone 17 Pro,OS=27.2'`.
 >
 > **All code must pass SwiftLint validation.** It covers every module and CI runs it in strict mode. Suppress a rule only with a targeted `// swiftlint:disable:next` and only in tests, never in production code (see `docs/StyleGuide.md`).
 >
@@ -76,8 +76,8 @@ Xcode 27.3 ships an agent plugin for Claude Code (`xcode@claude-plugins-official
 
 | Use | For |
 |-----|-----|
-| Xcode MCP (`BuildProject`, `XcodeRefreshCodeIssuesInFile`, `GetTestList`, `RunSomeTests`) | Fast iteration: build, live diagnostics and targeted test suites while writing code. Xcode must have the workspace open; call `XcodeOpenWorkspace` first to get its workspace identifier. The MCP uses Xcode's **active run destination**: switch it with `XcodeSwitchRunDestination` to `iPhone 17 Pro (27.0)` before running tests, or snapshot tests will fail |
-| `xcodebuild test …OS=27.0` | Final verification and what CI runs. The plugin hook denies the **first** `xcodebuild` call of each session with a hint to prefer the MCP; this is expected, retry the command |
+| Xcode MCP (`BuildProject`, `XcodeRefreshCodeIssuesInFile`, `GetTestList`, `RunSomeTests`) | Fast iteration: build, live diagnostics and targeted test suites while writing code. Xcode must have the workspace open; call `XcodeOpenWorkspace` first to get its workspace identifier. The MCP uses Xcode's **active run destination**: switch it with `XcodeSwitchRunDestination` to `iPhone 17 Pro (27.2)` before running tests, or snapshot tests will fail |
+| `xcodebuild test …OS=27.2` | Final verification and what CI runs. The plugin hook denies the **first** `xcodebuild` call of each session with a hint to prefer the MCP; this is expected, retry the command |
 | Apple skills, namespaced `xcode-integration:` (`swiftui-specialist`, `swiftui-whats-new-27`, `modernize-tests`, `accessibility-*`, `localization`, `xctrace`, `device-interaction`) | Complement the project skills; the project skills and conventions in this file always take precedence |
 
 ---
@@ -193,7 +193,7 @@ Module/Tests/
 | UI tests | Use XCTest (`XCTestCase`, `XCUIApplication`) - required for UI testing |
 | **Previews** | All Views must have `#Preview` blocks (commented out with `/* */`) covering every visual state (`idle` is optional; the app-level containers in AppKit may omit them). Preview stubs wrapped in `#if DEBUG`. Code must compile and stay in sync with the View. |
 
-| Simulator | Tests run on **iPhone 17 Pro** simulator. The simulator language must be set to **English** to prevent snapshot test failures. iOS 27 runtimes ship without iPhone 17 Pro: create it with `xcrun simctl create "iPhone 17 Pro" com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro com.apple.CoreSimulator.SimRuntime.iOS-27-0` and set English (`simctl spawn <udid> defaults write -g AppleLanguages -array en`). The runtime stays on **iOS 27.0** even though Xcode is 27.3: the CI image has no iOS 27.3 runtime and the snapshots are recorded on 27.0 (see [CI](docs/CI.md#design-decisions)) |
+| Simulator | Tests run on **iPhone 17 Pro** simulator. The simulator language must be set to **English** to prevent snapshot test failures. iOS 27 runtimes ship without iPhone 17 Pro: create it with `xcrun simctl create "iPhone 17 Pro" com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro com.apple.CoreSimulator.SimRuntime.iOS-27-2` and set English (`simctl spawn <udid> defaults write -g AppleLanguages -array en`). The runtime is **iOS 27.2** even though Xcode is 27.3: the CI image has no iOS 27.3 runtime and its iOS 27.0 runtime is broken (GitHub recommends 27.2); the snapshots are recorded on 27.3 and render the same on 27.2 (see [CI](docs/CI.md#design-decisions)) |
 
 For details, see `/testing` skill. For compilation errors, failing tests and snapshot mismatches, follow [Build and Test Failures](docs/Testing.md#build-and-test-failures): fix the root cause, never skip or loosen a test, and re-record a snapshot only after confirming it is not a regression.
 

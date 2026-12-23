@@ -4,7 +4,8 @@
 # runner burn the whole job.
 #
 # Why: on the xcode-27 image a booted simulator can keep the 3-vCPU runner at 0% idle CPU for more than
-# 10 minutes (actions/runner-images#15553, measured with Scripts/CI/diagnose-runner.sh). The tests then
+# 10 minutes on the iOS 27.0 runtime (actions/runner-images#15553 and #15374; the iOS 27.2 runtime is
+# GitHub's recommended workaround, which is what CI uses now). The tests then
 # hit their time limit, every following step crawls and the job is cancelled by its limit, which loses
 # its log. Failing here ends the job in minutes and keeps the log.
 #

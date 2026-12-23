@@ -157,7 +157,7 @@ Fix the cause, never the symptom. A change is not done until the build has no er
 
    ```bash
    xcodebuild test -workspace Challenge.xcworkspace -scheme "Challenge (Dev)" \
-     -destination 'platform=iOS Simulator,name=iPhone 17 Pro,OS=27.0' 2>&1 | tee /tmp/tests.txt
+     -destination 'platform=iOS Simulator,name=iPhone 17 Pro,OS=27.2' 2>&1 | tee /tmp/tests.txt
    grep -E "✘|TEST (SUCCEEDED|FAILED)" /tmp/tests.txt
    ```
 
@@ -174,7 +174,7 @@ To reproduce a test that only fails intermittently or only on CI, use the *Run S
 
 **Run on the right simulator**
 
-Snapshots are recorded on **iPhone 17 Pro** with the language set to **English**. Another device, OS version or language makes every snapshot fail. The Xcode MCP runs tests on Xcode's *active* run destination, so call `XcodeSwitchRunDestination` with `iPhone 17 Pro (27.0)` before running tests.
+Snapshots are recorded on **iPhone 17 Pro** with the language set to **English**. Another device, OS version or language makes every snapshot fail. The Xcode MCP runs tests on Xcode's *active* run destination, so call `XcodeSwitchRunDestination` with `iPhone 17 Pro (27.2)` before running tests.
 
 **Snapshot mismatches**
 
