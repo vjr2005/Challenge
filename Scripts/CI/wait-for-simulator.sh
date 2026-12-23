@@ -1,26 +1,25 @@
 #!/bin/bash
 
-# Waits until a booted simulator is usable, or fails with diagnostics instead of letting a saturated
-# runner burn the whole job.
+# Waits until a booted simulator is usable, or until a timeout, logging the state of the machine.
 #
-# Why: on the xcode-27 image a booted simulator can keep the 3-vCPU runner at 0% idle CPU for more than
-# 10 minutes on the iOS 27.0 runtime (actions/runner-images#15553 and #15374; the iOS 27.2 runtime is
-# GitHub's recommended workaround, which is what CI uses now). The tests then
-# hit their time limit, every following step crawls and the job is cancelled by its limit, which loses
-# its log. Failing here ends the job in minutes and keeps the log.
+# Why: on the xcode-27 image a new simulator keeps the 3-vCPU runner at 0% idle CPU for about 15 minutes
+# after it boots (actions/runner-images#15553 and #15374; measured on the iOS 27.0 and 27.2 runtimes).
+# Starting the tests meanwhile makes them and the build compete with that load, and the log of every
+# sample shows whether a slow run was the runner.
 #
 # Usable means: SpringBoard is running in the simulator AND the machine has CPU to spare (idle at least
 # min-idle percent in two consecutive samples). The load average is not used: it lags by about a minute.
 #
-# Calibration: in a healthy run about 11 minutes passed between creating the simulator and starting the
-# tests (about 5 min creating and configuring it, about 6 min in a wait loop whose SpringBoard probe
-# could never match, so the real boot time is unknown), and its tests then ran normally. The default
-# timeout is 15 minutes, a margin over that; a saturated runner showed 0.0% idle in every sample for
-# more than 10 minutes. Every sample is logged so the threshold can be tuned.
+# Calibration: on iOS 27.2 (image 20261216) two jobs became usable about 890 s after the gate started
+# (one passed with 10 s to spare, the other was still at 0% idle when a 900 s limit cut it, about 30 s
+# short); on iOS 27.0 a new simulator took about 17 minutes. The default timeout is 20 minutes, a margin
+# over those. Every sample is logged so the threshold can be tuned.
 #
-# This script only reads: it never shuts the simulator down, so the caller decides what to do on failure.
+# This script only reads: it never shuts the simulator down and never fails a build by itself. On a
+# timeout it exits 1 and the caller decides; the setup action warns and carries on, as it did before
+# the gate existed, because a failed job on a slow but healthy runner is worse than a slow one.
 #
-# Usage: wait-for-simulator.sh <udid> [timeout-seconds=900] [min-idle-percent=10]
+# Usage: wait-for-simulator.sh <udid> [timeout-seconds=1200] [min-idle-percent=10]
 # Exit status: 0 usable, 1 not usable in time, 2 invalid arguments.
 
 set -u
@@ -30,7 +29,7 @@ cd "$(dirname "$0")/../.." || exit 1
 source Scripts/test-helpers.sh
 
 UDID="${1:-}"
-TIMEOUT="${2:-900}"
+TIMEOUT="${2:-1200}"
 MIN_IDLE="${3:-10}"
 POLL_SECONDS=15
 
@@ -83,6 +82,5 @@ while [[ $((SECONDS - START)) -lt $TIMEOUT ]]; do
     sleep "$POLL_SECONDS"
 done
 
-log "simulator NOT usable after ${TIMEOUT}s"
-echo "::error::Simulator not usable after ${TIMEOUT}s: SpringBoard is not running or the runner has no idle CPU left (see docs/CI.md#simulator-readiness and actions/runner-images#15553)"
+log "simulator NOT usable after ${TIMEOUT}s: SpringBoard is not running or the runner has no idle CPU left"
 exit 1

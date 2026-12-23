@@ -18,9 +18,9 @@ inputs:
     required: false
     default: framework
   simulator-ready-timeout:
-    description: Seconds to wait for the booted simulator to be usable before failing the job (see Scripts/CI/wait-for-simulator.sh)
+    description: Seconds to wait for the booted simulator to be usable before carrying on anyway (see Scripts/CI/wait-for-simulator.sh)
     required: false
-    default: "900"
+    default: "1200"
 
 runs:
   using: composite
@@ -84,10 +84,10 @@ runs:
     # We use a two-layer approach:
     #
     #   Layer 1 (here): Scripts/CI/wait-for-simulator.sh waits until SpringBoard is running AND the
-    #   machine is at least 10% idle (two consecutive samples). If that does not happen within
-    #   `simulator-ready-timeout` (default 15 min, about a healthy run's slow boot plus margin) the job
-    #   FAILS here, with the samples in the log, instead of burning the whole job on a saturated runner
-    #   (a job cancelled by its time limit loses its log).
+    #   machine is at least 10% idle (two consecutive samples), up to `simulator-ready-timeout` (default
+    #   20 min; a new simulator keeps the runner busy for about 15). If that does not happen it logs a
+    #   warning and carries on: the tests run as they always did and the step limits bound a hung run,
+    #   instead of failing a job that was seconds away from being healthy. Every sample is in the log.
     #
     #   Layer 2 (workflow): UI tests use -retry-tests-on-failure with
     #   -test-repetition-relaunch-enabled YES. If a test crashes due to a
@@ -135,9 +135,12 @@ runs:
         if [ -n "$DEVICE_UDID" ]; then
           echo "Booting simulator: $DEVICE_UDID"
           xcrun simctl boot "$DEVICE_UDID"
-          if ! Scripts/CI/wait-for-simulator.sh "$DEVICE_UDID" "${{ inputs.simulator-ready-timeout }}"; then
-            xcrun simctl shutdown "$DEVICE_UDID"
-            exit 1
+          GATE_STATUS=0
+          Scripts/CI/wait-for-simulator.sh "$DEVICE_UDID" "${{ inputs.simulator-ready-timeout }}" || GATE_STATUS=$?
+          if [ "$GATE_STATUS" -eq 1 ]; then
+            echo "::warning::Simulator still busy after ${{ inputs.simulator-ready-timeout }}s (SpringBoard not running or no idle CPU); carrying on, the tests may be slow (see docs/CI.md#simulator-readiness)"
+          elif [ "$GATE_STATUS" -ne 0 ]; then
+            exit "$GATE_STATUS"
           fi
         else
           echo "Warning: Target simulator not found, will rely on Tuist to create it"
