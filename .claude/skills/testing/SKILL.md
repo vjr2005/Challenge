@@ -20,7 +20,7 @@ Guide for writing tests using Swift Testing framework following project conventi
 |-----------|-------|
 | **Testing** (Swift Testing) | Unit tests, integration tests |
 | **ChallengeSnapshotTestKit** | Snapshot tests for UI components (see `/snapshot` skill) |
-| **XCTest** | UI tests (see `/ui-tests` skill) |
+| **Swift Testing + XCUIAutomation** | UI tests (see `/ui-tests` skill) |
 
 ---
 

@@ -93,7 +93,7 @@ Self-contained modules with Presentation, Domain, and Data layers:
 
 ## Testing
 
-Uses Swift Testing for unit tests, ChallengeSnapshotTestKit for visual regression, and XCTest for UI tests. The project uses a three-level parallelization strategy: intra-target parallelism via Swift Testing (`.swiftTestingOnly`), CI-level parallelism with separate GitHub Actions jobs for unit+snapshot and UI tests, while inter-target parallelism remains disabled (benchmarked ~49% slower at current volume). The project achieves **100% code coverage**. See [Testing Documentation](docs/Testing.md) for details.
+Uses Swift Testing for unit tests, ChallengeSnapshotTestKit for visual regression, and Swift Testing with XCUIAutomation for UI tests. The project uses a three-level parallelization strategy: intra-target parallelism via Swift Testing (`.swiftTestingOnly`), CI-level parallelism with separate GitHub Actions jobs for unit+snapshot and UI tests, while inter-target parallelism remains disabled (benchmarked ~49% slower at current volume). The project achieves **100% code coverage**. See [Testing Documentation](docs/Testing.md) for details.
 
 <img src="docs/screenshots/coverage.png" width="100%">
 

@@ -2,11 +2,11 @@
 
 ## SwiftMockServer
 
-UI tests use [SwiftMockServer](https://github.com/vjr2005/SwiftMockServer) to intercept HTTP requests with a local mock server. `UITestCase` manages the server lifecycle automatically:
+UI tests use [SwiftMockServer](https://github.com/vjr2005/SwiftMockServer) to intercept HTTP requests with a local mock server. `UITestTrait` manages the server lifecycle automatically:
 
-- **`setUp()`**: Creates a `MockServer` instance and stores `serverBaseURL`
+- **Before each test**: Creates a `MockServer` instance and a `UITestContext` with its `serverBaseURL`
 - **`launch()`** / **`launch(deepLink:)`**: Passes `serverBaseURL` via `API_BASE_URL` environment variable (and optionally `DEEP_LINK_URL`), waits for the app to reach foreground state
-- **`tearDown()`**: Stops the server, attaches network log on failure
+- **After each test**: Attaches the network log on failure, terminates the app and stops the server
 
 ### Route Registration
 
@@ -33,7 +33,7 @@ Specific routes (`register`/`registerPrefix`) take priority over `registerCatchA
 
 ## Scenario Patterns
 
-Mock server configurations are extracted into reusable methods on `UITestCase` in `App/Tests/Shared/Scenarios/UITestCase+Scenarios.swift`.
+Mock server configurations are extracted into reusable methods on `UITestContext` in `App/Tests/Shared/Scenarios/UITestContext+Scenarios.swift`.
 
 ### Initial Scenarios (before `launch()`)
 
@@ -71,7 +71,7 @@ Two approaches for recovery:
 - **Success**: `given{Feature}Succeeds()` — happy path
 - **Failure**: `given{Feature}Fails()` or `givenAllRequestsFail()` — error scenarios
 - **Recovery**: `given{Feature}Recovers()` — mid-test overrides for retry flows
-- **Signature**: `async throws` when using `XCTUnwrap(serverBaseURL)`, `async` when not needed
+- **Signature**: `async`
 
 ---
 
@@ -80,9 +80,8 @@ Two approaches for recovery:
 ### Initial Scenario (registerCatchAll)
 
 ```swift
-func givenCharacterListSucceeds() async throws {
-    let baseURL = try XCTUnwrap(serverBaseURL)
-    let charactersData = Data.fixture("characters_response", baseURL: baseURL)
+func givenCharacterListSucceeds() async {
+    let charactersData = Data.fixture("characters_response", baseURL: serverBaseURL)
     let imageData = Data.stubAvatarImage
 
     await serverMock.registerCatchAll { request in
@@ -100,9 +99,8 @@ func givenCharacterListSucceeds() async throws {
 ### Recovery Scenario (targeted override)
 
 ```swift
-func givenCharacterDetailRecovers() async throws {
-    let baseURL = try XCTUnwrap(serverBaseURL)
-    let characterData = Data.fixture("character", baseURL: baseURL)
+func givenCharacterDetailRecovers() async {
+    let characterData = Data.fixture("character", baseURL: serverBaseURL)
 
     await serverMock.registerPrefix(.GET, "/api/character/") { _ in .json(characterData) }
 }
@@ -111,10 +109,9 @@ func givenCharacterDetailRecovers() async throws {
 ### Recovery Scenario (catch-all replacement)
 
 ```swift
-func givenCharacterEpisodesRecovers() async throws {
-    let baseURL = try XCTUnwrap(serverBaseURL)
-    let characterData = Data.fixture("character", baseURL: baseURL)
-    let episodesData = Data.fixture("episodes_by_character_response", baseURL: baseURL)
+func givenCharacterEpisodesRecovers() async {
+    let characterData = Data.fixture("character", baseURL: serverBaseURL)
+    let episodesData = Data.fixture("episodes_by_character_response", baseURL: serverBaseURL)
     let imageData = Data.stubAvatarImage
 
     await serverMock.registerCatchAll { request in
@@ -141,37 +138,44 @@ func givenCharacterEpisodesRecovers() async throws {
 Simplified from `HomeUITests`:
 
 ```swift
-final class HomeUITests: UITestCase {
-    @MainActor
-    func testHomeFlowAboutSheetCharacterListAndBack() async throws {
+@Suite(.uiTest, .timeLimit(.minutes(5)))
+struct HomeUITests {
+    private let context: UITestContext
+
+    init() throws {
+        context = try #require(UITestContext.current)
+    }
+
+    @Test("Home opens About and the character list, and returns after each one")
+    func homeFlowAboutSheetCharacterListAndBack() async throws {
         // Given
-        try await givenCharacterListSucceeds()
+        await context.givenCharacterListSucceeds()
 
         // When
-        launch()
+        try context.launch()
 
         // Then
-        home { robot in
-            robot.verifyIsVisible()
-            robot.tapInfoButton()
+        try context.home { robot in
+            try robot.verifyIsVisible()
+            try robot.tapInfoButton()
         }
 
-        about { robot in
-            robot.verifyIsVisible()
-            robot.tapClose()
+        try context.about { robot in
+            try robot.verifyIsVisible()
+            try robot.tapClose()
         }
 
-        home { robot in
-            robot.tapCharacterButton()
+        try context.home { robot in
+            try robot.tapCharacterButton()
         }
 
-        characterList { robot in
-            robot.verifyIsVisible()
-            robot.tapBack()
+        try context.characterList { robot in
+            try robot.verifyIsVisible()
+            try robot.tapBack()
         }
 
-        home { robot in
-            robot.verifyIsVisible()
+        try context.home { robot in
+            try robot.verifyIsVisible()
         }
     }
 }
@@ -182,43 +186,50 @@ final class HomeUITests: UITestCase {
 Simplified from `CharacterEpisodesUITests`:
 
 ```swift
-final class CharacterEpisodesUITests: UITestCase {
-    @MainActor
-    func testCharacterEpisodesErrorRetryRefreshCharacterDetailAndBack() async throws {
-        // Given — all requests fail
-        await givenAllRequestsFail()
+@Suite(.uiTest, .timeLimit(.minutes(5)))
+struct CharacterEpisodesUITests {
+    private let context: UITestContext
 
-        let url = try XCTUnwrap(URL(string: "challenge://episode/character/1"))
+    init() throws {
+        context = try #require(UITestContext.current)
+    }
+
+    @Test("Character episodes recovers from an error, refreshes and opens a character")
+    func characterEpisodesErrorRetryRefreshCharacterDetailAndBack() async throws {
+        // Given — all requests fail
+        await context.givenAllRequestsFail()
+
+        let url = try #require(URL(string: "challenge://episode/character/1"))
 
         // When — launch with deep link
-        launch(deepLink: url)
+        try context.launch(deepLink: url)
 
         // Then — error screen
-        characterEpisodes { robot in
-            robot.verifyErrorIsVisible()
+        try context.characterEpisodes { robot in
+            try robot.verifyErrorIsVisible()
         }
 
         // Recovery
-        try await givenCharacterEpisodesRecovers()
+        await context.givenCharacterEpisodesRecovers()
 
         // Retry — content loads
-        characterEpisodes { robot in
-            robot.tapRetry()
-            robot.verifyIsVisible()
-            robot.pullToRefresh()
-            robot.verifyIsVisible()
+        try context.characterEpisodes { robot in
+            try robot.tapRetry()
+            try robot.verifyIsVisible()
+            try robot.pullToRefresh()
+            try robot.verifyIsVisible()
 
             // Navigate to character detail
-            robot.tapCharacter(identifier: 1)
+            try robot.tapCharacter(identifier: 1)
         }
 
-        characterDetail { robot in
-            robot.verifyIsVisible()
-            robot.tapBack()
+        try context.characterDetail { robot in
+            try robot.verifyIsVisible()
+            try robot.tapBack()
         }
 
-        characterEpisodes { robot in
-            robot.verifyIsVisible()
+        try context.characterEpisodes { robot in
+            try robot.verifyIsVisible()
         }
     }
 }

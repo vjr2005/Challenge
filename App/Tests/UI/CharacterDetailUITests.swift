@@ -1,50 +1,58 @@
-import XCTest
+import Foundation
+import Testing
 
 /// UI tests for the character detail screen: error/retry, pull-to-refresh, and episodes navigation.
-final class CharacterDetailUITests: UITestCase {
-	@MainActor
-	func testCharacterDetailErrorRetryRefreshEpisodesAndBack() async throws {
-		// Given — all requests fail
-		await givenAllRequestsFail()
+@Suite(.uiTest, .timeLimit(.minutes(5)))
+struct CharacterDetailUITests {
+	private let context: UITestContext
 
-		let url = try XCTUnwrap(URL(string: "challenge://character/detail/1"))
+	init() throws {
+		context = try #require(UITestContext.current)
+	}
+
+	@Test("Character detail recovers from an error, refreshes and opens the episodes")
+	func characterDetailErrorRetryRefreshEpisodesAndBack() async throws {
+		// Given — all requests fail
+		await context.givenAllRequestsFail()
+
+		let url = try #require(URL(string: "challenge://character/detail/1"))
 
 		// When — launch with deep link to character detail
-		launch(deepLink: url)
+		try context.launch(deepLink: url)
 
 		// Then — error screen is visible
-		characterDetail { robot in
-			robot.verifyErrorIsVisible()
+		try context.characterDetail { robot in
+			try robot.verifyErrorIsVisible()
 		}
 
 		// Recovery — configure detail and avatar responses
-		try await givenCharacterDetailSucceeds()
+		await context.givenCharacterDetailSucceeds()
 
 		// Retry — detail loads
-		characterDetail { robot in
-			robot.tapRetry()
-			robot.verifyIsVisible()
+		try context.characterDetail { robot in
+			try robot.tapRetry()
+			try robot.verifyIsVisible()
 
 			// Pull to refresh — detail still visible
-			robot.pullToRefresh()
-			robot.verifyIsVisible()
+			try robot.pullToRefresh()
+			try robot.verifyIsVisible()
 		}
 
 		// Configure episodes (GraphQL) for the next step
-		try await givenCharacterEpisodesRecovers()
+		await context.givenCharacterEpisodesRecovers()
 
 		// Tap episodes — verify episodes list is visible
-		characterDetail { robot in
-			robot.tapEpisodes()
+		try context.characterDetail { robot in
+			try robot.tapEpisodes()
 		}
 
-		characterEpisodes { robot in
-			robot.verifyIsVisible()
-			robot.tapBack()
+		try context.characterEpisodes { robot in
+			try robot.verifyIsVisible()
+			try robot.tapBack()
 		}
 
-		characterDetail { robot in
-			robot.verifyIsVisible()
+		try context.characterDetail { robot in
+			try robot.verifyIsVisible()
 		}
 	}
 }

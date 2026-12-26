@@ -1,4 +1,4 @@
-import XCTest
+import XCUIAutomation
 
 struct AboutRobot {
 	let app: XCUIApplication
@@ -8,17 +8,17 @@ struct AboutRobot {
 
 extension AboutRobot {
 	@discardableResult
-	func tapClose(file: StaticString = #filePath, line: UInt = #line) -> Self {
+	func tapClose(file: StaticString = #filePath, line: UInt = #line) throws -> Self {
 		let button = app.buttons[AccessibilityIdentifier.closeButton]
-		XCTAssertTrue(button.waitForExistence(timeout: 5), file: file, line: line)
+		try require(button.waitForExistence(timeout: 5), file: file, line: line)
 		button.tap()
 		return self
 	}
 
 	@discardableResult
-	func swipeUp(file: StaticString = #filePath, line: UInt = #line) -> Self {
+	func swipeUp(file: StaticString = #filePath, line: UInt = #line) throws -> Self {
 		let scrollView = app.scrollViews[AccessibilityIdentifier.scrollView]
-		XCTAssertTrue(scrollView.waitForExistence(timeout: 5), file: file, line: line)
+		try require(scrollView.waitForExistence(timeout: 5), file: file, line: line)
 		scrollView.swipeUp()
 		return self
 	}
@@ -28,16 +28,16 @@ extension AboutRobot {
 
 extension AboutRobot {
 	@discardableResult
-	func verifyIsVisible(file: StaticString = #filePath, line: UInt = #line) -> Self {
+	func verifyIsVisible(file: StaticString = #filePath, line: UInt = #line) throws -> Self {
 		let element = app.staticTexts[AccessibilityIdentifier.appName]
-		XCTAssertTrue(element.waitForExistence(timeout: 5), file: file, line: line)
+		try require(element.waitForExistence(timeout: 5), file: file, line: line)
 		return self
 	}
 
 	@discardableResult
-	func verifyCreditsExist(file: StaticString = #filePath, line: UInt = #line) -> Self {
+	func verifyCreditsExist(file: StaticString = #filePath, line: UInt = #line) throws -> Self {
 		let element = app.staticTexts[AccessibilityIdentifier.developerLabel]
-		XCTAssertTrue(element.waitForExistence(timeout: 5), file: file, line: line)
+		try require(element.waitForExistence(timeout: 5), file: file, line: line)
 		return self
 	}
 }

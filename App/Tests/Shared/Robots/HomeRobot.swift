@@ -1,4 +1,4 @@
-import XCTest
+import XCUIAutomation
 
 struct HomeRobot {
 	let app: XCUIApplication
@@ -8,17 +8,17 @@ struct HomeRobot {
 
 extension HomeRobot {
 	@discardableResult
-	func tapCharacterButton(file: StaticString = #filePath, line: UInt = #line) -> Self {
+	func tapCharacterButton(file: StaticString = #filePath, line: UInt = #line) throws -> Self {
 		let button = app.buttons[AccessibilityIdentifier.characterButton]
-		XCTAssertTrue(button.waitForExistence(timeout: 5), file: file, line: line)
+		try require(button.waitForExistence(timeout: 5), file: file, line: line)
 		button.tap()
 		return self
 	}
 
 	@discardableResult
-	func tapInfoButton(file: StaticString = #filePath, line: UInt = #line) -> Self {
+	func tapInfoButton(file: StaticString = #filePath, line: UInt = #line) throws -> Self {
 		let button = app.buttons[AccessibilityIdentifier.infoButton]
-		XCTAssertTrue(button.waitForExistence(timeout: 5), file: file, line: line)
+		try require(button.waitForExistence(timeout: 5), file: file, line: line)
 		button.tap()
 		return self
 	}
@@ -28,9 +28,9 @@ extension HomeRobot {
 
 extension HomeRobot {
 	@discardableResult
-	func verifyIsVisible(file: StaticString = #filePath, line: UInt = #line) -> Self {
+	func verifyIsVisible(file: StaticString = #filePath, line: UInt = #line) throws -> Self {
 		let button = app.buttons[AccessibilityIdentifier.characterButton]
-		XCTAssertTrue(button.waitForExistence(timeout: 5), file: file, line: line)
+		try require(button.waitForExistence(timeout: 5), file: file, line: line)
 		return self
 	}
 }

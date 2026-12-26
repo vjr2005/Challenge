@@ -309,7 +309,7 @@ Tests/
 │       └── {ScreenName}/
 │           ├── {ScreenName}ViewSnapshotTests.swift
 │           └── __Snapshots__/
-├── UI/                           # UI tests (XCTest, App only)
+├── UI/                           # UI tests (Swift Testing, App only)
 └── Shared/                       # Shared resources (used by Unit, Snapshots, and UI)
     ├── Stubs/                    # Domain model test data
     │   ├── Character+Stub.swift
@@ -323,7 +323,7 @@ Tests/
     ├── Extensions/               # Test helpers (Equatable, etc.)
     │   └── {Name}ViewState+Equatable.swift
     ├── Scenarios/                # Reusable SwiftMockServer configurations (UI tests)
-    │   └── UITestCase+Scenarios.swift
+    │   └── UITestContext+Scenarios.swift
     └── Resources/                # Test images
         └── test-avatar.jpg
 ```
@@ -485,7 +485,7 @@ App/
     │   ├── Stubs/                # Test data helpers
     │   ├── Fixtures/             # JSON fixtures
     │   └── Resources/            # Test images
-    └── UI/                       # UI tests only (XCTest)
+    └── UI/                       # UI tests only (Swift Testing)
 
 AppKit/
 ├── Sources/

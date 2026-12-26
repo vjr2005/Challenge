@@ -165,13 +165,14 @@ For detailed patterns, see skills: `/view`, `/viewmodel`, `/usecase`, `/reposito
 Module/Tests/
 ├── Unit/           → Unit tests (Swift Testing)
 ├── Snapshots/      → Snapshot tests (ChallengeSnapshotTestKit)
-├── UI/             → UI tests (XCTest, App only)
+├── UI/             → UI tests (Swift Testing, App only)
 └── Shared/         → Shared resources
     ├── Stubs/      → Domain model test data
     ├── Mocks/      → Internal test mocks
     ├── Fixtures/   → JSON files for DTOs
     ├── Extensions/ → Test helpers (Equatable, etc.)
     ├── Scenarios/  → Reusable SwiftMockServer configurations (UI tests)
+    ├── Support/    → UI test context and trait (App only)
     └── Resources/  → Test images
 ```
 
@@ -190,7 +191,7 @@ Module/Tests/
 | Coverage scope | Only source targets (never mocks or external libraries) |
 | Unit tests | Use Swift Testing (`@Test("description")`, `#expect`) |
 | Snapshot tests | Import `ChallengeSnapshotTestKit` |
-| UI tests | Use XCTest (`XCTestCase`, `XCUIApplication`) - required for UI testing |
+| UI tests | Use Swift Testing with `XCUIAutomation` (`@Suite(.uiTest)`, `XCUIApplication`) |
 | **Previews** | All Views must have `#Preview` blocks (commented out with `/* */`) covering every visual state (`idle` is optional; the app-level containers in AppKit may omit them). Preview stubs wrapped in `#if DEBUG`. Code must compile and stay in sync with the View. |
 
 | Simulator | Tests run on **iPhone 17 Pro** simulator. The simulator language must be set to **English** to prevent snapshot test failures. iOS 27 runtimes ship without iPhone 17 Pro: create it with `xcrun simctl create "iPhone 17 Pro" com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro com.apple.CoreSimulator.SimRuntime.iOS-27-2` and set English (`simctl spawn <udid> defaults write -g AppleLanguages -array en`). The runtime is **iOS 27.2** even though Xcode is 27.3: the CI image has no iOS 27.3 runtime and its iOS 27.0 runtime is broken (GitHub recommends 27.2); the snapshots are recorded on 27.3 and render the same on 27.2 (see [CI](docs/CI.md#design-decisions)) |

@@ -1,4 +1,4 @@
-import XCTest
+import XCUIAutomation
 
 struct NotFoundRobot {
 	let app: XCUIApplication
@@ -8,9 +8,9 @@ struct NotFoundRobot {
 
 extension NotFoundRobot {
 	@discardableResult
-	func tapGoBack(file: StaticString = #filePath, line: UInt = #line) -> Self {
+	func tapGoBack(file: StaticString = #filePath, line: UInt = #line) throws -> Self {
 		let button = app.buttons[AccessibilityIdentifier.goBackButton]
-		XCTAssertTrue(button.waitForExistence(timeout: 5), file: file, line: line)
+		try require(button.waitForExistence(timeout: 5), file: file, line: line)
 		button.tap()
 		return self
 	}
@@ -20,9 +20,9 @@ extension NotFoundRobot {
 
 extension NotFoundRobot {
 	@discardableResult
-	func verifyIsVisible(file: StaticString = #filePath, line: UInt = #line) -> Self {
+	func verifyIsVisible(file: StaticString = #filePath, line: UInt = #line) throws -> Self {
 		let title = app.descendants(matching: .any)[AccessibilityIdentifier.title]
-		XCTAssertTrue(title.waitForExistence(timeout: 5), file: file, line: line)
+		try require(title.waitForExistence(timeout: 5), file: file, line: line)
 		return self
 	}
 }

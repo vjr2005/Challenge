@@ -6,7 +6,7 @@
 |------|-----------|----------|
 | Unit Tests | Swift Testing | `*/Tests/Unit/` |
 | Snapshot Tests | ChallengeSnapshotTestKit | `*/Tests/Snapshots/` |
-| UI Tests | XCTest | `App/Tests/UI/` |
+| UI Tests | Swift Testing + XCUIAutomation | `App/Tests/UI/` |
 
 ## Test Structure
 
@@ -61,36 +61,36 @@ nonisolated final class CharactersPageRepositoryMock: CharactersPageRepositoryCo
 
 ## UI Tests
 
-UI tests use [SwiftMockServer](https://github.com/vjr2005/SwiftMockServer) to run a local HTTP mock server. The `UITestCase` base class manages the server lifecycle and passes the base URL to the app via the `API_BASE_URL` environment variable.
+UI tests use [SwiftMockServer](https://github.com/vjr2005/SwiftMockServer) to run a local HTTP mock server. The `.uiTest` trait manages the server lifecycle for each test, and `UITestContext.launch()` passes the base URL to the app via the `API_BASE_URL` environment variable.
 
 ### Scenarios
 
-Mock server configurations are extracted into reusable methods on `UITestCase`:
+Mock server configurations are extracted into reusable methods on `UITestContext`:
 
 | Type | Purpose | Example |
 |------|---------|---------|
 | **Initial** | Configure all routes before `launch()` | `givenCharacterListSucceeds()` |
 | **Recovery** | Override specific routes mid-test for retry flows | `givenCharacterDetailRecovers()` |
 
-Scenarios live in `App/Tests/Shared/Scenarios/UITestCase+Scenarios.swift`. See the `/ui-tests` skill for the full list and implementation details.
+Scenarios live in `App/Tests/Shared/Scenarios/UITestContext+Scenarios.swift`. See the `/ui-tests` skill for the full list and implementation details.
 
 ### Robot Pattern
 
 Each screen has a Robot struct that encapsulates UI interactions and verifications:
 
 ```swift
-@MainActor
-func testNavigationFlow() async throws {
+@Test("Tapping a character opens its detail")
+func navigationFlow() async throws {
     // Given
-    try await givenCharacterListWithPaginationAndEmptySearchSucceeds()
+    await context.givenCharacterListSucceeds()
 
     // When
-    launch()
+    try context.launch()
 
     // Then
-    characterList { robot in
-        robot.verifyIsVisible()
-        robot.tapCharacter(identifier: 1)
+    try context.characterList { robot in
+        try robot.verifyIsVisible()
+        try robot.tapCharacter(identifier: 1)
     }
 }
 ```
@@ -109,7 +109,7 @@ The project uses a **three-level parallelization strategy** to optimize test exe
 
 ### Intra-target Parallelism
 
-Swift Testing runs tests in parallel within each target by default, for both unit and snapshot tests. Only the UI tests (XCTest) run serially.
+Swift Testing runs tests in parallel within each target by default, for both unit and snapshot tests. Only the UI tests run serially.
 
 To support safe parallel execution:
 - **`HTTPClientTests`** uses unique hosts per test (e.g., `test-builds-url.example.com`) to prevent `URLProtocolMock` handler collisions.
@@ -214,7 +214,7 @@ If UI tests fail on CI with `Timed out while acquiring background assertion` or 
 The CI workflow uses a **two-layer strategy** to handle this:
 
 1. **SpringBoard polling** — The setup action polls the simulator until SpringBoard (the process that manages app launching) is running, confirming the simulator is ready. This catches most boot timing issues.
-2. **Test retry** — UI tests use `-retry-tests-on-failure` with `-test-repetition-relaunch-enabled YES`. If a test still crashes, xcodebuild relaunches the app and retries the failed test once.
+2. **Test retry** — UI tests use `-retry-tests-on-failure` with `-test-repetition-relaunch-enabled YES`. If a test still crashes, xcodebuild relaunches the app and retries, up to three attempts in total.
 
 No local action is needed. If both layers fail and the test still crashes after retry, re-run the CI workflow. See [CI Documentation — Simulator readiness](CI.md#design-decisions) for implementation details.
 

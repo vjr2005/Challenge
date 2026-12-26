@@ -5,11 +5,11 @@ description: UI tests with Robot pattern. Use when creating UI tests, implementi
 
 # Skill: UI Tests
 
-Guide for creating UI tests using XCTest with the Robot pattern.
+Guide for creating UI tests using Swift Testing and XCUIAutomation with the Robot pattern. Requires Xcode 27.3.
 
 ## References
 
-- **Robot implementations** (UITestCase, robot examples): See [references/robots.md](references/robots.md)
+- **Robot implementations** (UITestContext, UITestTrait, robot examples): See [references/robots.md](references/robots.md)
 - **Scenarios & SwiftMockServer** (mock server, scenario patterns): See [references/scenarios.md](references/scenarios.md)
 
 ---
@@ -26,7 +26,6 @@ App/Tests/UI/
 
 App/Tests/Shared/
 ├── Robots/
-│   ├── Robot.swift                      # UITestCase base class
 │   ├── HomeRobot.swift
 │   ├── AboutRobot.swift
 │   ├── NotFoundRobot.swift
@@ -34,8 +33,14 @@ App/Tests/Shared/
 │   ├── CharacterDetailRobot.swift
 │   ├── CharacterFilterRobot.swift
 │   └── CharacterEpisodesRobot.swift
-└── Scenarios/
-    └── UITestCase+Scenarios.swift
+├── Scenarios/
+│   └── UITestContext+Scenarios.swift
+└── Support/
+    ├── UITestContext.swift              # Mock server, app and launch
+    ├── UITestContext+Robots.swift       # Robot DSL
+    ├── UITestTrait.swift                # `.uiTest`: per-test setup and teardown
+    ├── NetworkLog.swift                 # Log attached when a test fails
+    └── Require.swift                    # Assertion used by robots
 ```
 
 ---
@@ -44,13 +49,15 @@ App/Tests/Shared/
 
 | Rule | Description |
 |------|-------------|
-| Extend `UITestCase` | Inherits mock server setup, teardown, and robot DSL |
-| `async throws` on test methods | Required for `await serverMock.registerCatchAll` |
-| `@MainActor` on test methods | Required for UI interactions (XCUIApplication) |
+| Suite with `.uiTest` | `UITestTrait` manages the mock server and the app for each test |
+| `context` from `UITestContext.current` | Read it in the suite's `init` with `try #require` |
+| `@Test("description")` | Description is mandatory |
+| No explicit `@MainActor` | Main actor is the default isolation |
 | Actions section | Methods that perform UI interactions (tap, swipe, type) |
 | Verifications section | Methods that assert UI state |
 | `@discardableResult` | All robot methods return `Self` for chaining |
 | `#filePath` and `line` | Pass through for accurate test failure locations |
+| `try require(...)` | Stops the test on the first failure |
 | Private AccessibilityIdentifier | Each Robot has its own copy of identifiers |
 | `.firstMatch` | Use when multiple elements may match an identifier |
 
@@ -63,40 +70,47 @@ App/Tests/Shared/
 Use `launch()` and navigate through the app via robots. Best for multi-screen flows starting from home. One comprehensive test per flow.
 
 ```swift
-final class HomeUITests: UITestCase {
-    @MainActor
-    func testHomeFlowAboutSheetCharacterListAndBack() async throws {
+@Suite(.uiTest, .timeLimit(.minutes(5)))
+struct HomeUITests {
+    private let context: UITestContext
+
+    init() throws {
+        context = try #require(UITestContext.current)
+    }
+
+    @Test("Home opens About and the character list, and returns after each one")
+    func homeFlowAboutSheetCharacterListAndBack() async throws {
         // Given
-        try await givenCharacterListSucceeds()
+        await context.givenCharacterListSucceeds()
 
         // When
-        launch()
+        try context.launch()
 
         // Then
-        home { robot in
-            robot.verifyIsVisible()
-            robot.tapInfoButton()
+        try context.home { robot in
+            try robot.verifyIsVisible()
+            try robot.tapInfoButton()
         }
 
-        about { robot in
-            robot.verifyIsVisible()
-            robot.swipeUp()
-            robot.verifyCreditsExist()
-            robot.tapClose()
+        try context.about { robot in
+            try robot.verifyIsVisible()
+            try robot.swipeUp()
+            try robot.verifyCreditsExist()
+            try robot.tapClose()
         }
 
-        home { robot in
-            robot.verifyIsVisible()
-            robot.tapCharacterButton()
+        try context.home { robot in
+            try robot.verifyIsVisible()
+            try robot.tapCharacterButton()
         }
 
-        characterList { robot in
-            robot.verifyIsVisible()
-            robot.tapBack()
+        try context.characterList { robot in
+            try robot.verifyIsVisible()
+            try robot.tapBack()
         }
 
-        home { robot in
-            robot.verifyIsVisible()
+        try context.home { robot in
+            try robot.verifyIsVisible()
         }
     }
 }
@@ -104,50 +118,57 @@ final class HomeUITests: UITestCase {
 
 ### Screen Tests — deep link directly to a screen
 
-Use `launch(deepLink: url)` to navigate directly to a specific screen. Best for comprehensive single-screen tests covering error/retry, main interactions, and navigation. One test class per screen with a single comprehensive test method. Use `// swiftlint:disable:next function_body_length` for long test methods.
+Use `launch(deepLink: url)` to navigate directly to a specific screen. Best for comprehensive single-screen tests covering error/retry, main interactions, and navigation. One suite per screen with a single comprehensive test. Use `// swiftlint:disable:next function_body_length` for long tests.
 
 ```swift
-final class CharacterDetailUITests: UITestCase {
-    @MainActor
-    func testCharacterDetailErrorRetryRefreshEpisodesAndBack() async throws {
-        // Given — all requests fail
-        await givenAllRequestsFail()
+@Suite(.uiTest, .timeLimit(.minutes(5)))
+struct CharacterDetailUITests {
+    private let context: UITestContext
 
-        let url = try XCTUnwrap(URL(string: "challenge://character/detail/1"))
+    init() throws {
+        context = try #require(UITestContext.current)
+    }
+
+    @Test("Character detail recovers from an error, refreshes and opens the episodes")
+    func characterDetailErrorRetryRefreshEpisodesAndBack() async throws {
+        // Given — all requests fail
+        await context.givenAllRequestsFail()
+
+        let url = try #require(URL(string: "challenge://character/detail/1"))
 
         // When — launch with deep link
-        launch(deepLink: url)
+        try context.launch(deepLink: url)
 
         // Then — error screen
-        characterDetail { robot in
-            robot.verifyErrorIsVisible()
+        try context.characterDetail { robot in
+            try robot.verifyErrorIsVisible()
         }
 
         // Recovery — configure responses
-        try await givenCharacterDetailSucceeds()
+        await context.givenCharacterDetailSucceeds()
 
         // Retry — content loads
-        characterDetail { robot in
-            robot.tapRetry()
-            robot.verifyIsVisible()
-            robot.pullToRefresh()
-            robot.verifyIsVisible()
+        try context.characterDetail { robot in
+            try robot.tapRetry()
+            try robot.verifyIsVisible()
+            try robot.pullToRefresh()
+            try robot.verifyIsVisible()
         }
 
         // Navigate forward and back
-        try await givenCharacterEpisodesRecovers()
+        await context.givenCharacterEpisodesRecovers()
 
-        characterDetail { robot in
-            robot.tapEpisodes()
+        try context.characterDetail { robot in
+            try robot.tapEpisodes()
         }
 
-        characterEpisodes { robot in
-            robot.verifyIsVisible()
-            robot.tapBack()
+        try context.characterEpisodes { robot in
+            try robot.verifyIsVisible()
+            try robot.tapBack()
         }
 
-        characterDetail { robot in
-            robot.verifyIsVisible()
+        try context.characterDetail { robot in
+            try robot.verifyIsVisible()
         }
     }
 }
@@ -158,32 +179,39 @@ final class CharacterDetailUITests: UITestCase {
 Use `launch()` then `app.open(url)` when testing deep links that the app handles at **runtime** (not at launch). This is required for invalid/unknown routes because `DEEP_LINK_URL` env var only resolves known routes at launch time.
 
 ```swift
-final class NotFoundUITests: UITestCase {
-    @MainActor
-    func testNotFoundScreenAndGoBack() async throws {
-        // Given — all requests return 404
-        await givenAllRequestsReturnNotFound()
+@Suite(.uiTest, .timeLimit(.minutes(5)))
+struct NotFoundUITests {
+    private let context: UITestContext
 
-        launch()
-        let url = try XCTUnwrap(URL(string: "challenge://invalid/route"))
+    init() throws {
+        context = try #require(UITestContext.current)
+    }
+
+    @Test("Invalid deep link shows the not found screen and goes back")
+    func notFoundScreenAndGoBack() async throws {
+        // Given — all requests return 404
+        await context.givenAllRequestsReturnNotFound()
+
+        try context.launch()
+        let url = try #require(URL(string: "challenge://invalid/route"))
 
         // Verify home is visible
-        home { robot in
-            robot.verifyIsVisible()
+        try context.home { robot in
+            try robot.verifyIsVisible()
         }
 
         // When — open invalid deep link
-        app.open(url)
+        context.app.open(url)
 
         // Then — not found screen is visible
-        notFound { robot in
-            robot.verifyIsVisible()
-            robot.tapGoBack()
+        try context.notFound { robot in
+            try robot.verifyIsVisible()
+            try robot.tapGoBack()
         }
 
         // Verify home is visible after going back
-        home { robot in
-            robot.verifyIsVisible()
+        try context.home { robot in
+            try robot.verifyIsVisible()
         }
     }
 }
@@ -261,13 +289,14 @@ xcodebuild test \
 - [ ] Add private `AccessibilityIdentifier` enum
 - [ ] Pass `#filePath` and `line` for accurate failure locations
 - [ ] Use `.firstMatch` for dynamic elements
-- [ ] Add robot DSL method in `Robot.swift` (e.g., `func myScreen(actions:)`)
+- [ ] Add robot DSL method in `UITestContext+Robots.swift`
 
 ### UI Test
 
-- [ ] Extend `UITestCase` (provides `serverMock`, `serverBaseURL`, `launch()`)
-- [ ] Mark test methods with `@MainActor` and `async throws`
-- [ ] Use scenario methods from `UITestCase+Scenarios` (or create new ones)
+- [ ] Annotate the suite with `@Suite(.uiTest, .timeLimit(.minutes(5)))`
+- [ ] Read `context` from `UITestContext.current` in `init`
+- [ ] Add `@Test("description")` to each test
+- [ ] Use scenario methods from `UITestContext+Scenarios` (or create new ones)
 - [ ] Follow `// Given` / `// When` / `// Then` structure
 - [ ] Choose test pattern: `launch()` for flow tests, `launch(deepLink: url)` for screen tests
 - [ ] Use Robot DSL methods (`home`, `characterList`, etc.)

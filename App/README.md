@@ -27,7 +27,6 @@ App/
 └── Tests/
     ├── Shared/
     │   ├── Robots/
-    │   │   ├── Robot.swift
     │   │   ├── AboutRobot.swift
     │   │   ├── CharacterDetailRobot.swift
     │   │   ├── CharacterEpisodesRobot.swift
@@ -36,7 +35,13 @@ App/
     │   │   ├── HomeRobot.swift
     │   │   └── NotFoundRobot.swift
     │   ├── Scenarios/
-    │   │   └── UITestCase+Scenarios.swift
+    │   │   └── UITestContext+Scenarios.swift
+    │   ├── Support/
+    │   │   ├── UITestContext.swift
+    │   │   ├── UITestContext+Robots.swift
+    │   │   ├── UITestTrait.swift
+    │   │   ├── NetworkLog.swift
+    │   │   └── Require.swift
     │   ├── Stubs/
     │   │   └── Data+Stub.swift
     │   ├── Extensions/
@@ -83,7 +88,6 @@ UI tests use [SwiftMockServer](https://github.com/vjr2005/SwiftMockServer) for H
 
 | Robot | Purpose |
 |-------|---------|
-| `Robot` | Base robot protocol |
 | `AboutRobot` | About screen interactions |
 | `CharacterDetailRobot` | Character detail interactions |
 | `CharacterEpisodesRobot` | Character episodes interactions |
@@ -92,7 +96,7 @@ UI tests use [SwiftMockServer](https://github.com/vjr2005/SwiftMockServer) for H
 | `HomeRobot` | Home screen interactions |
 | `NotFoundRobot` | Not found screen interactions |
 
-Mock server configurations are extracted into reusable scenarios in `UITestCase+Scenarios.swift`.
+Mock server configurations are extracted into reusable scenarios in `UITestContext+Scenarios.swift`.
 
 **Test Files:**
 - `CharacterDetailUITests.swift` - Character detail screen tests

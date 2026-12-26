@@ -1,126 +1,134 @@
-import XCTest
+import Foundation
+import Testing
 
 /// UI tests for the character list screen: error/retry, pagination, pull-to-refresh, and filters.
-final class CharacterListUITests: UITestCase {
-	@MainActor
-	// swiftlint:disable:next function_body_length
-	func testCharacterListErrorRetryPaginationRefreshFiltersAndDetailNavigation() async throws {
-		// Given — all requests fail
-		await givenAllRequestsFail()
+@Suite(.uiTest, .timeLimit(.minutes(5)))
+struct CharacterListUITests {
+	private let context: UITestContext
 
-		let url = try XCTUnwrap(URL(string: "challenge://character/list"))
+	init() throws {
+		context = try #require(UITestContext.current)
+	}
+
+	@Test("Character list recovers from an error, paginates, searches, refreshes, filters and opens a detail")
+	// swiftlint:disable:next function_body_length
+	func characterListErrorRetryPaginationRefreshFiltersAndDetailNavigation() async throws {
+		// Given — all requests fail
+		await context.givenAllRequestsFail()
+
+		let url = try #require(URL(string: "challenge://character/list"))
 
 		// When — launch with deep link to character list
-		launch(deepLink: url)
+		try context.launch(deepLink: url)
 
 		// Then — error screen is visible
-		characterList { robot in
-			robot.verifyErrorIsVisible()
+		try context.characterList { robot in
+			try robot.verifyErrorIsVisible()
 		}
 
 		// Recovery — configure pagination + empty search responses
-		try await givenCharacterListWithPaginationAndEmptySearchSucceeds()
+		await context.givenCharacterListWithPaginationAndEmptySearchSucceeds()
 
 		// Retry — list loads with page 1
-		characterList { robot in
-			robot.tapRetry()
-			robot.verifyIsVisible()
-			robot.verifyCharacterExists(identifier: 1)
-			robot.verifyCharacterDoesNotExist(identifier: 21)
+		try context.characterList { robot in
+			try robot.tapRetry()
+			try robot.verifyIsVisible()
+			try robot.verifyCharacterExists(identifier: 1)
+			try robot.verifyCharacterDoesNotExist(identifier: 21)
 
 			// Load more — page 2 appended
-			robot.tapLoadMore()
-			robot.verifyCharacterExists(identifier: 21)
+			try robot.tapLoadMore()
+			try robot.verifyCharacterExists(identifier: 21)
 
 			// Search for non-existent name — empty state
-			robot.typeSearch(text: "NonExistent")
-			robot.verifyEmptySearchStateIsVisible()
+			try robot.typeSearch(text: "NonExistent")
+			try robot.verifyEmptySearchStateIsVisible()
 
 			// Cancel search — list reappears
-			robot.cancelSearch()
-			robot.verifyCharacterExists(identifier: 1)
+			try robot.cancelSearch()
+			try robot.verifyCharacterExists(identifier: 1)
 
 			// Tap search field — recent searches appear
-			robot.tapSearchField()
-			robot.verifyRecentSearchExists(query: "NonExistent")
+			try robot.tapSearchField()
+			try robot.verifyRecentSearchExists(query: "NonExistent")
 
 			// Tap recent search — empty results
-			robot.tapRecentSearch(query: "NonExistent")
-			robot.verifyEmptySearchStateIsVisible()
+			try robot.tapRecentSearch(query: "NonExistent")
+			try robot.verifyEmptySearchStateIsVisible()
 
 			// Clear search — recent searches reappear
-			robot.clearSearch()
-			robot.verifyRecentSearchExists(query: "NonExistent")
+			try robot.clearSearch()
+			try robot.verifyRecentSearchExists(query: "NonExistent")
 
 			// Delete recent search
-			robot.deleteRecentSearch(query: "NonExistent")
-			robot.verifyRecentSearchDoesNotExist(query: "NonExistent")
+			try robot.deleteRecentSearch(query: "NonExistent")
+			try robot.verifyRecentSearchDoesNotExist(query: "NonExistent")
 
 			// Cancel search — list reappears
-			robot.cancelSearch()
-			robot.verifyCharacterExists(identifier: 1)
+			try robot.cancelSearch()
+			try robot.verifyCharacterExists(identifier: 1)
 
 			// Pull to refresh — back to page 1 only
-			robot.pullToRefresh()
-			robot.verifyCharacterExists(identifier: 1)
-			robot.verifyCharacterDoesNotExist(identifier: 21)
+			try robot.pullToRefresh()
+			try robot.verifyCharacterExists(identifier: 1)
+			try robot.verifyCharacterDoesNotExist(identifier: 21)
 
 			// Open filter
-			robot.tapFilterButton()
+			try robot.tapFilterButton()
 		}
 
 		// Filter — verify empty state
-		characterFilter { robot in
-			robot.verifyIsVisible()
-			robot.verifyResetIsDisabled()
+		try context.characterFilter { robot in
+			try robot.verifyIsVisible()
+			try robot.verifyResetIsDisabled()
 
 			// Fill all filter fields
-			robot.tapStatusChip("Alive")
-			robot.tapGenderChip("Female")
-			robot.typeSpecies(text: "Human")
-			robot.typeType(text: "Genetic")
+			try robot.tapStatusChip("Alive")
+			try robot.tapGenderChip("Female")
+			try robot.typeSpecies(text: "Human")
+			try robot.typeType(text: "Genetic")
 
 			// Reset — form cleared
-			robot.tapReset()
-			robot.verifyResetIsDisabled()
+			try robot.tapReset()
+			try robot.verifyResetIsDisabled()
 
 			// Close filter
-			robot.tapClose()
+			try robot.tapClose()
 		}
 
 		// Verify character list is visible after closing filter
-		characterList { robot in
-			robot.verifyIsVisible()
+		try context.characterList { robot in
+			try robot.verifyIsVisible()
 
 			// Reopen filter
-			robot.tapFilterButton()
+			try robot.tapFilterButton()
 		}
 
 		// Filter — select, deselect, then apply
-		characterFilter { robot in
-			robot.verifyIsVisible()
-			robot.tapStatusChip("Alive")
-			robot.tapStatusChip("Alive")
-			robot.tapGenderChip("Male")
-			robot.tapApply()
+		try context.characterFilter { robot in
+			try robot.verifyIsVisible()
+			try robot.tapStatusChip("Alive")
+			try robot.tapStatusChip("Alive")
+			try robot.tapGenderChip("Male")
+			try robot.tapApply()
 		}
 
 		// Verify character list is visible after applying filter
 		// Register detail route so tapping a character loads correctly
-		try await givenCharacterDetailRecovers()
+		await context.givenCharacterDetailRecovers()
 
-		characterList { robot in
-			robot.verifyIsVisible()
-			robot.tapCharacter(identifier: 1)
+		try context.characterList { robot in
+			try robot.verifyIsVisible()
+			try robot.tapCharacter(identifier: 1)
 		}
 
-		characterDetail { robot in
-			robot.verifyIsVisible()
-			robot.tapBack()
+		try context.characterDetail { robot in
+			try robot.verifyIsVisible()
+			try robot.tapBack()
 		}
 
-		characterList { robot in
-			robot.verifyIsVisible()
+		try context.characterList { robot in
+			try robot.verifyIsVisible()
 		}
 	}
 }
