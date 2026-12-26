@@ -1,47 +1,55 @@
-import XCTest
+import Foundation
+import Testing
 
 /// UI tests for the character episodes screen: error/retry, pull-to-refresh, and character navigation.
-final class CharacterEpisodesUITests: UITestCase {
-	@MainActor
-	func testCharacterEpisodesErrorRetryRefreshCharacterDetailAndBack() async throws {
-		// Given — all requests fail
-		await givenAllRequestsFail()
+@Suite(.uiTest, .timeLimit(.minutes(5)))
+struct CharacterEpisodesUITests {
+	private let context: UITestContext
 
-		let url = try XCTUnwrap(URL(string: "challenge://episode/character/1"))
+	init() throws {
+		context = try #require(UITestContext.current)
+	}
+
+	@Test("Character episodes recovers from an error, refreshes and opens a character")
+	func characterEpisodesErrorRetryRefreshCharacterDetailAndBack() async throws {
+		// Given — all requests fail
+		await context.givenAllRequestsFail()
+
+		let url = try #require(URL(string: "challenge://episode/character/1"))
 
 		// When — launch with deep link to character episodes
-		launch(deepLink: url)
+		try context.launch(deepLink: url)
 
 		// Then — error screen is visible
-		characterEpisodes { robot in
-			robot.verifyErrorIsVisible()
+		try context.characterEpisodes { robot in
+			try robot.verifyErrorIsVisible()
 		}
 
 		// Recovery — configure episodes, detail, and avatar responses
-		try await givenCharacterEpisodesRecovers()
+		await context.givenCharacterEpisodesRecovers()
 
 		// Retry — episodes load
-		characterEpisodes { robot in
-			robot.tapRetry()
-			robot.verifyIsVisible()
+		try context.characterEpisodes { robot in
+			try robot.tapRetry()
+			try robot.verifyIsVisible()
 
 			// Pull to refresh — episodes still visible
-			robot.pullToRefresh()
-			robot.verifyIsVisible()
+			try robot.pullToRefresh()
+			try robot.verifyIsVisible()
 
 			// Tap first character from the first episode
-			robot.tapCharacter(identifier: 1)
+			try robot.tapCharacter(identifier: 1)
 		}
 
 		// Verify character detail is visible
-		characterDetail { robot in
-			robot.verifyIsVisible()
-			robot.tapBack()
+		try context.characterDetail { robot in
+			try robot.verifyIsVisible()
+			try robot.tapBack()
 		}
 
 		// Verify episodes screen is visible after going back
-		characterEpisodes { robot in
-			robot.verifyIsVisible()
+		try context.characterEpisodes { robot in
+			try robot.verifyIsVisible()
 		}
 	}
 }

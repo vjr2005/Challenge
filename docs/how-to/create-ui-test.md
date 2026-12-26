@@ -1,10 +1,10 @@
 # How To: Create UI Test
 
-Create end-to-end UI tests using XCTest with the Robot pattern and SwiftMockServer.
+Create end-to-end UI tests using Swift Testing and XCUIAutomation with the Robot pattern and SwiftMockServer. Requires Xcode 27.3.
 
 ## Scope & Boundaries
 
-This guide covers UI test classes, Robot structs, mock server scenarios, and accessibility identifiers for UI testing.
+This guide covers UI test suites, Robot structs, mock server scenarios, and accessibility identifiers for UI testing.
 
 | Need | Delegate to |
 |------|-------------|
@@ -21,8 +21,8 @@ This guide covers UI test classes, Robot structs, mock server scenarios, and acc
 
 ```
 ┌─────────────────────────────────────────────────────────┐
-│                    UI Test Class                         │
-│  extends UITestCase (mock server, launch, robot DSL)    │
+│                    UI Test Suite                        │
+│  .uiTest trait + UITestContext (server, launch, DSL)    │
 │                                                         │
 │  1. Configure scenarios (mock server responses)         │
 │  2. Launch app (normal or deep link)                    │
@@ -53,7 +53,7 @@ Each Robot encapsulates all UI interactions and verifications for a single scree
 
 ```
 App/Tests/
-├── UI/                                   # One test class per screen
+├── UI/                                   # One suite per screen
 │   ├── HomeUITests.swift
 │   ├── CharacterListUITests.swift
 │   ├── CharacterDetailUITests.swift
@@ -61,8 +61,7 @@ App/Tests/
 │   └── NotFoundUITests.swift
 │
 └── Shared/
-    ├── Robots/                           # One Robot per screen + base class
-    │   ├── Robot.swift                   # UITestCase base class
+    ├── Robots/                           # One Robot per screen
     │   ├── HomeRobot.swift
     │   ├── AboutRobot.swift
     │   ├── CharacterListRobot.swift
@@ -71,7 +70,8 @@ App/Tests/
     │   ├── CharacterEpisodesRobot.swift
     │   └── NotFoundRobot.swift
     ├── Scenarios/
-    │   └── UITestCase+Scenarios.swift    # Mock server configurations
+    │   └── UITestContext+Scenarios.swift # Mock server configurations
+    ├── Support/                           # UITestContext, UITestTrait, require
     ├── Fixtures/                          # JSON response files
     ├── Stubs/
     │   └── Data+Stub.swift               # Avatar image + fixture loader
@@ -130,7 +130,7 @@ private enum AccessibilityIdentifier {
 Create `App/Tests/Shared/Robots/SettingsRobot.swift`:
 
 ```swift
-import XCTest
+import XCUIAutomation
 
 struct SettingsRobot {
     let app: XCUIApplication
@@ -140,33 +140,33 @@ struct SettingsRobot {
 
 extension SettingsRobot {
     @discardableResult
-    func tapLogout(file: StaticString = #filePath, line: UInt = #line) -> Self {
+    func tapLogout(file: StaticString = #filePath, line: UInt = #line) throws -> Self {
         let button = app.buttons[AccessibilityIdentifier.logoutButton]
-        XCTAssertTrue(button.waitForExistence(timeout: 5), file: file, line: line)
+        try require(button.waitForExistence(timeout: 5), file: file, line: line)
         button.tap()
         return self
     }
 
     @discardableResult
-    func tapBack(file: StaticString = #filePath, line: UInt = #line) -> Self {
+    func tapBack(file: StaticString = #filePath, line: UInt = #line) throws -> Self {
         let backButton = app.navigationBars.buttons.element(boundBy: 0)
-        XCTAssertTrue(backButton.waitForExistence(timeout: 5), file: file, line: line)
+        try require(backButton.waitForExistence(timeout: 5), file: file, line: line)
         backButton.tap()
         return self
     }
 
     @discardableResult
-    func tapRetry(file: StaticString = #filePath, line: UInt = #line) -> Self {
+    func tapRetry(file: StaticString = #filePath, line: UInt = #line) throws -> Self {
         let retryButton = app.buttons[AccessibilityIdentifier.retryButton]
-        XCTAssertTrue(retryButton.waitForExistence(timeout: 5), file: file, line: line)
+        try require(retryButton.waitForExistence(timeout: 5), file: file, line: line)
         retryButton.tap()
         return self
     }
 
     @discardableResult
-    func pullToRefresh(file: StaticString = #filePath, line: UInt = #line) -> Self {
+    func pullToRefresh(file: StaticString = #filePath, line: UInt = #line) throws -> Self {
         let scrollView = app.scrollViews[AccessibilityIdentifier.scrollView]
-        XCTAssertTrue(scrollView.waitForExistence(timeout: 5), file: file, line: line)
+        try require(scrollView.waitForExistence(timeout: 5), file: file, line: line)
         let start = scrollView.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
         let end = scrollView.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9))
         start.press(forDuration: 0.1, thenDragTo: end)
@@ -178,16 +178,16 @@ extension SettingsRobot {
 
 extension SettingsRobot {
     @discardableResult
-    func verifyIsVisible(file: StaticString = #filePath, line: UInt = #line) -> Self {
+    func verifyIsVisible(file: StaticString = #filePath, line: UInt = #line) throws -> Self {
         let scrollView = app.scrollViews[AccessibilityIdentifier.scrollView]
-        XCTAssertTrue(scrollView.waitForExistence(timeout: 5), file: file, line: line)
+        try require(scrollView.waitForExistence(timeout: 5), file: file, line: line)
         return self
     }
 
     @discardableResult
-    func verifyErrorIsVisible(file: StaticString = #filePath, line: UInt = #line) -> Self {
+    func verifyErrorIsVisible(file: StaticString = #filePath, line: UInt = #line) throws -> Self {
         let errorTitle = app.descendants(matching: .any)[AccessibilityIdentifier.errorTitle]
-        XCTAssertTrue(errorTitle.waitForExistence(timeout: 5), file: file, line: line)
+        try require(errorTitle.waitForExistence(timeout: 5), file: file, line: line)
         return self
     }
 }
@@ -213,18 +213,17 @@ private enum AccessibilityIdentifier {
 
 ---
 
-### Step 3 — Register Robot in UITestCase
+### Step 3 — Register Robot in UITestContext
 
-Add a factory method in `App/Tests/Shared/Robots/Robot.swift`:
+Add a factory method in `App/Tests/Shared/Support/UITestContext+Robots.swift`:
 
 ```swift
-@MainActor
-func settings(actions: (SettingsRobot) -> Void) {
-    actions(SettingsRobot(app: app))
+func settings(actions: (SettingsRobot) throws -> Void) rethrows {
+    try actions(SettingsRobot(app: app))
 }
 ```
 
-This enables the DSL syntax: `settings { robot in robot.verifyIsVisible() }`.
+This enables the DSL syntax: `try context.settings { robot in try robot.verifyIsVisible() }`.
 
 ---
 
@@ -242,7 +241,7 @@ Add JSON files in `App/Tests/Shared/Fixtures/`. Use `{{BASE_URL}}` as placeholde
 Loaded in scenarios via:
 
 ```swift
-let data = Data.fixture("settings_response", baseURL: baseURL)
+let data = Data.fixture("settings_response", baseURL: serverBaseURL)
 ```
 
 The `Data.fixture(_:baseURL:)` helper replaces `{{BASE_URL}}` with the mock server URL at runtime.
@@ -251,16 +250,15 @@ The `Data.fixture(_:baseURL:)` helper replaces `{{BASE_URL}}` with the mock serv
 
 ### Step 5 — Create Scenarios
 
-Add scenario methods in `App/Tests/Shared/Scenarios/UITestCase+Scenarios.swift`.
+Add scenario methods in `App/Tests/Shared/Scenarios/UITestContext+Scenarios.swift`.
 
 #### Initial scenarios (before `launch()`)
 
 Use `registerCatchAll` to configure all routes:
 
 ```swift
-func givenSettingsSucceeds() async throws {
-    let baseURL = try XCTUnwrap(serverBaseURL)
-    let settingsData = Data.fixture("settings_response", baseURL: baseURL)
+func givenSettingsSucceeds() async {
+    let settingsData = Data.fixture("settings_response", baseURL: serverBaseURL)
     let imageData = Data.stubAvatarImage
 
     await serverMock.registerCatchAll { request in
@@ -282,9 +280,8 @@ Two options for configuring responses mid-test:
 **Option A — Targeted override** (adds specific routes that take priority over catch-all):
 
 ```swift
-func givenSettingsRecovers() async throws {
-    let baseURL = try XCTUnwrap(serverBaseURL)
-    let settingsData = Data.fixture("settings_response", baseURL: baseURL)
+func givenSettingsRecovers() async {
+    let settingsData = Data.fixture("settings_response", baseURL: serverBaseURL)
     let imageData = Data.stubAvatarImage
 
     await serverMock.registerPrefix(.GET, "/avatar/") { _ in .image(imageData) }
@@ -295,9 +292,8 @@ func givenSettingsRecovers() async throws {
 **Option B — Catch-all replacement** (replaces entire catch-all):
 
 ```swift
-func givenSettingsRecovers() async throws {
-    let baseURL = try XCTUnwrap(serverBaseURL)
-    let settingsData = Data.fixture("settings_response", baseURL: baseURL)
+func givenSettingsRecovers() async {
+    let settingsData = Data.fixture("settings_response", baseURL: serverBaseURL)
 
     await serverMock.registerCatchAll { request in
         if request.path.contains("/settings") {
@@ -331,51 +327,59 @@ func givenSettingsRecovers() async throws {
 
 ### Step 6 — Write the Test
 
-Create `App/Tests/UI/SettingsUITests.swift`. One class per screen, one comprehensive test method.
+Create `App/Tests/UI/SettingsUITests.swift`. One suite per screen, one comprehensive test.
 
 #### Screen Test (most common)
 
 Tests a screen end-to-end via deep link: error → retry → interactions → forward navigation → back.
 
 ```swift
-import XCTest
+import Foundation
+import Testing
 
 /// UI tests for the settings screen.
-final class SettingsUITests: UITestCase {
-    @MainActor
-    func testSettingsErrorRetryRefreshAndBack() async throws {
-        // Given — all requests fail
-        await givenAllRequestsFail()
+@Suite(.uiTest, .timeLimit(.minutes(5)))
+struct SettingsUITests {
+    private let context: UITestContext
 
-        let url = try XCTUnwrap(URL(string: "challenge://settings"))
+    init() throws {
+        context = try #require(UITestContext.current)
+    }
+
+    @Test("Settings recovers from an error, refreshes and logs out")
+    func settingsErrorRetryRefreshAndBack() async throws {
+        // Given — all requests fail
+        await context.givenAllRequestsFail()
+
+        let url = try #require(URL(string: "challenge://settings"))
 
         // When — launch with deep link
-        launch(deepLink: url)
+        try context.launch(deepLink: url)
 
         // Then — error screen
-        settings { robot in
-            robot.verifyErrorIsVisible()
+        try context.settings { robot in
+            try robot.verifyErrorIsVisible()
         }
 
         // Recovery — configure responses
-        try await givenSettingsRecovers()
+        await context.givenSettingsRecovers()
 
         // Retry — content loads
-        settings { robot in
-            robot.tapRetry()
-            robot.verifyIsVisible()
+        try context.settings { robot in
+            try robot.tapRetry()
+            try robot.verifyIsVisible()
 
             // Pull to refresh
-            robot.pullToRefresh()
-            robot.verifyIsVisible()
+            try robot.pullToRefresh()
+            try robot.verifyIsVisible()
 
             // Logout
-            robot.tapLogout()
+            try robot.tapLogout()
         }
 
         // Verify navigated back to home
-        home { robot in
-            robot.verifyIsVisible()
+        try context.home { robot in
+            try robot.verifyIsVisible()
         }
     }
 }
@@ -394,43 +398,51 @@ final class SettingsUITests: UITestCase {
 Tests multi-screen navigation starting from the home screen.
 
 ```swift
-import XCTest
+import Foundation
+import Testing
 
 /// UI tests for the home screen flow.
-final class HomeUITests: UITestCase {
-    @MainActor
-    func testHomeFlowAboutSheetCharacterListAndBack() async throws {
+@Suite(.uiTest, .timeLimit(.minutes(5)))
+struct HomeUITests {
+    private let context: UITestContext
+
+    init() throws {
+        context = try #require(UITestContext.current)
+    }
+
+    @Test("Home opens About and the character list, and returns after each one")
+    func homeFlowAboutSheetCharacterListAndBack() async throws {
         // Given
-        try await givenCharacterListSucceeds()
+        await context.givenCharacterListSucceeds()
 
         // When
-        launch()
+        try context.launch()
 
         // Then
-        home { robot in
-            robot.verifyIsVisible()
-            robot.tapInfoButton()
+        try context.home { robot in
+            try robot.verifyIsVisible()
+            try robot.tapInfoButton()
         }
 
-        about { robot in
-            robot.verifyIsVisible()
-            robot.swipeUp()
-            robot.verifyCreditsExist()
-            robot.tapClose()
+        try context.about { robot in
+            try robot.verifyIsVisible()
+            try robot.swipeUp()
+            try robot.verifyCreditsExist()
+            try robot.tapClose()
         }
 
-        home { robot in
-            robot.verifyIsVisible()
-            robot.tapCharacterButton()
+        try context.home { robot in
+            try robot.verifyIsVisible()
+            try robot.tapCharacterButton()
         }
 
-        characterList { robot in
-            robot.verifyIsVisible()
-            robot.tapBack()
+        try context.characterList { robot in
+            try robot.verifyIsVisible()
+            try robot.tapBack()
         }
 
-        home { robot in
-            robot.verifyIsVisible()
+        try context.home { robot in
+            try robot.verifyIsVisible()
         }
     }
 }
@@ -441,42 +453,50 @@ final class HomeUITests: UITestCase {
 For deep links processed at runtime (not at launch). Required for invalid/unknown routes.
 
 ```swift
-import XCTest
+import Foundation
+import Testing
 
 /// UI tests for the Not Found screen shown on invalid deep links.
-final class NotFoundUITests: UITestCase {
-    @MainActor
-    func testNotFoundScreenAndGoBack() async throws {
-        // Given — all requests return 404
-        await givenAllRequestsReturnNotFound()
+@Suite(.uiTest, .timeLimit(.minutes(5)))
+struct NotFoundUITests {
+    private let context: UITestContext
 
-        launch()
-        let url = try XCTUnwrap(URL(string: "challenge://invalid/route"))
+    init() throws {
+        context = try #require(UITestContext.current)
+    }
+
+    @Test("Invalid deep link shows the not found screen and goes back")
+    func notFoundScreenAndGoBack() async throws {
+        // Given — all requests return 404
+        await context.givenAllRequestsReturnNotFound()
+
+        try context.launch()
+        let url = try #require(URL(string: "challenge://invalid/route"))
 
         // Verify home is visible
-        home { robot in
-            robot.verifyIsVisible()
+        try context.home { robot in
+            try robot.verifyIsVisible()
         }
 
         // When — open invalid deep link
-        app.open(url)
+        context.app.open(url)
 
         // Then — not found screen is visible
-        notFound { robot in
-            robot.verifyIsVisible()
-            robot.tapGoBack()
+        try context.notFound { robot in
+            try robot.verifyIsVisible()
+            try robot.tapGoBack()
         }
 
         // Verify home is visible after going back
-        home { robot in
-            robot.verifyIsVisible()
+        try context.home { robot in
+            try robot.verifyIsVisible()
         }
     }
 }
 ```
 
 **Test rules:**
-- `@MainActor` + `async throws` on test methods
+- `@Test("description")` on every test; no explicit `@MainActor`
 - `// swiftlint:disable:next function_body_length` for long test methods
 - `// Given` / `// When` / `// Then` comments
 - End screen tests with back navigation to verify return
@@ -550,13 +570,13 @@ suggestion.swipeLeft()
 app.buttons["Delete"].firstMatch.tap()
 
 // Wait for element
-XCTAssertTrue(element.waitForExistence(timeout: 5))
+try require(element.waitForExistence(timeout: 5), file: file, line: line)
 
 // Verify element does NOT exist (short timeout)
-XCTAssertFalse(element.waitForExistence(timeout: 2))
+try require(!element.waitForExistence(timeout: 2), file: file, line: line)
 
 // Verify button is disabled
-XCTAssertFalse(button.isEnabled)
+try require(!button.isEnabled, file: file, line: line)
 
 // Scroll until element is hittable
 var attempts = 0
@@ -595,7 +615,7 @@ while !row.isHittable && attempts < 10 {
 - [ ] `file: StaticString = #filePath, line: UInt = #line` on all methods
 - [ ] `waitForExistence(timeout:)` before interactions
 - [ ] `.firstMatch` for dynamic elements
-- [ ] Robot DSL method registered in `Robot.swift`
+- [ ] Robot DSL method registered in `UITestContext+Robots.swift`
 
 ### Scenarios
 - [ ] Initial scenario for happy path (`given{Feature}Succeeds`)
@@ -603,8 +623,8 @@ while !row.isHittable && attempts < 10 {
 - [ ] JSON fixtures in `App/Tests/Shared/Fixtures/` (if needed)
 
 ### Test
-- [ ] Extends `UITestCase`
-- [ ] `@MainActor` + `async throws` on test methods
+- [ ] `@Suite(.uiTest, .timeLimit(.minutes(5)))` and `context` read in `init`
+- [ ] `@Test("description")` on each test
 - [ ] `// Given` / `// When` / `// Then` structure
 - [ ] Screen tests: error → recovery → retry → interactions → navigation → back
 - [ ] Flow tests: launch → navigate multiple screens → verify

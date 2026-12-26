@@ -1,40 +1,47 @@
-import XCTest
+import Testing
 
 /// UI tests for the Home screen flow.
-final class HomeUITests: UITestCase {
-	@MainActor
-	func testHomeFlowAboutSheetCharacterListAndBack() async throws {
+@Suite(.uiTest, .timeLimit(.minutes(5)))
+struct HomeUITests {
+	private let context: UITestContext
+
+	init() throws {
+		context = try #require(UITestContext.current)
+	}
+
+	@Test("Home opens About and the character list, and returns after each one")
+	func homeFlowAboutSheetCharacterListAndBack() async throws {
 		// Given
-		try await givenCharacterListSucceeds()
+		await context.givenCharacterListSucceeds()
 
 		// When
-		launch()
+		try context.launch()
 
 		// Then
-		home { robot in
-			robot.verifyIsVisible()
-			robot.tapInfoButton()
+		try context.home { robot in
+			try robot.verifyIsVisible()
+			try robot.tapInfoButton()
 		}
 
-		about { robot in
-			robot.verifyIsVisible()
-			robot.swipeUp()
-			robot.verifyCreditsExist()
-			robot.tapClose()
+		try context.about { robot in
+			try robot.verifyIsVisible()
+			try robot.swipeUp()
+			try robot.verifyCreditsExist()
+			try robot.tapClose()
 		}
 
-		home { robot in
-			robot.verifyIsVisible()
-			robot.tapCharacterButton()
+		try context.home { robot in
+			try robot.verifyIsVisible()
+			try robot.tapCharacterButton()
 		}
 
-		characterList { robot in
-			robot.verifyIsVisible()
-			robot.tapBack()
+		try context.characterList { robot in
+			try robot.verifyIsVisible()
+			try robot.tapBack()
 		}
 
-		home { robot in
-			robot.verifyIsVisible()
+		try context.home { robot in
+			try robot.verifyIsVisible()
 		}
 	}
 }

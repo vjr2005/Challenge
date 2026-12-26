@@ -12,7 +12,7 @@ Challenge/
 │   ├── Sources/
 │   └── Tests/
 │       ├── Shared/                  # Robots, Scenarios, Stubs, Fixtures
-│       └── UI/                      # UI tests (XCTest)
+│       └── UI/                      # UI tests (Swift Testing)
 ├── AppKit/                          # Composition layer
 │   ├── Sources/
 │   │   ├── Data/                    # App-level data configuration

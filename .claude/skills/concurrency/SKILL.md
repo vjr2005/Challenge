@@ -113,17 +113,17 @@ final class URLProtocolMock: URLProtocol, @unchecked Sendable {
 }
 ```
 
-### UI Test classes
+### UI Test suites
 
 ```swift
-// The XCTestCase base class is nonisolated for XCTest compatibility
-// (see UITestCase); subclasses only mark each test method @MainActor
-final class HomeUITests: UITestCase {
-    @MainActor
-    func testHomeFlowAboutSheetCharacterListAndBack() async throws {
-        try await givenCharacterListSucceeds()
-        launch()
-        // ...
+// Suites use the default MainActor isolation, which XCUIAutomation requires.
+// Only UITestTrait is nonisolated, with a @concurrent `provideScope` (TestScoping requirement).
+@Suite(.uiTest, .timeLimit(.minutes(5)))
+struct HomeUITests {
+    private let context: UITestContext
+
+    init() throws {
+        context = try #require(UITestContext.current)
     }
 }
 ```
@@ -352,7 +352,7 @@ actor DataStore {
 | GraphQLResponse | nonisolated (module default) | Pure data envelope |
 | MemoryDataSource | actor | Use `actor` keyword |
 | URLProtocol subclass | nonisolated | Framework requirement |
-| XCTestCase subclass | nonisolated | Framework requirement |
+| `TestScoping` trait | nonisolated | `@concurrent` `provideScope` and closure |
 
 ---
 

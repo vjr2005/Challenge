@@ -1,4 +1,4 @@
-import XCTest
+import XCUIAutomation
 
 struct CharacterEpisodesRobot {
 	let app: XCUIApplication
@@ -8,9 +8,9 @@ struct CharacterEpisodesRobot {
 
 extension CharacterEpisodesRobot {
 	@discardableResult
-	func pullToRefresh(file: StaticString = #filePath, line: UInt = #line) -> Self {
+	func pullToRefresh(file: StaticString = #filePath, line: UInt = #line) throws -> Self {
 		let scrollView = app.scrollViews[AccessibilityIdentifier.scrollView]
-		XCTAssertTrue(scrollView.waitForExistence(timeout: 10), file: file, line: line)
+		try require(scrollView.waitForExistence(timeout: 10), file: file, line: line)
 		let start = scrollView.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
 		let end = scrollView.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9))
 		start.press(forDuration: 0.1, thenDragTo: end)
@@ -18,26 +18,26 @@ extension CharacterEpisodesRobot {
 	}
 
 	@discardableResult
-	func tapRetry(file: StaticString = #filePath, line: UInt = #line) -> Self {
+	func tapRetry(file: StaticString = #filePath, line: UInt = #line) throws -> Self {
 		let retryButton = app.buttons[AccessibilityIdentifier.retryButton]
-		XCTAssertTrue(retryButton.waitForExistence(timeout: 5), file: file, line: line)
+		try require(retryButton.waitForExistence(timeout: 5), file: file, line: line)
 		retryButton.tap()
 		return self
 	}
 
 	@discardableResult
-	func tapBack(file: StaticString = #filePath, line: UInt = #line) -> Self {
+	func tapBack(file: StaticString = #filePath, line: UInt = #line) throws -> Self {
 		let backButton = app.navigationBars.buttons.element(boundBy: 0)
-		XCTAssertTrue(backButton.waitForExistence(timeout: 5), file: file, line: line)
+		try require(backButton.waitForExistence(timeout: 5), file: file, line: line)
 		backButton.tap()
 		return self
 	}
 
 	@discardableResult
-	func tapCharacter(identifier: Int, file: StaticString = #filePath, line: UInt = #line) -> Self {
+	func tapCharacter(identifier: Int, file: StaticString = #filePath, line: UInt = #line) throws -> Self {
 		let accessibilityIdentifier = AccessibilityIdentifier.characterAvatar(identifier: identifier)
 		let avatar = app.descendants(matching: .any)[accessibilityIdentifier].firstMatch
-		XCTAssertTrue(avatar.waitForExistence(timeout: 10), file: file, line: line)
+		try require(avatar.waitForExistence(timeout: 10), file: file, line: line)
 		avatar.tap()
 		return self
 	}
@@ -47,16 +47,16 @@ extension CharacterEpisodesRobot {
 
 extension CharacterEpisodesRobot {
 	@discardableResult
-	func verifyIsVisible(file: StaticString = #filePath, line: UInt = #line) -> Self {
+	func verifyIsVisible(file: StaticString = #filePath, line: UInt = #line) throws -> Self {
 		let view = app.scrollViews[AccessibilityIdentifier.scrollView]
-		XCTAssertTrue(view.waitForExistence(timeout: 10), file: file, line: line)
+		try require(view.waitForExistence(timeout: 10), file: file, line: line)
 		return self
 	}
 
 	@discardableResult
-	func verifyErrorIsVisible(file: StaticString = #filePath, line: UInt = #line) -> Self {
+	func verifyErrorIsVisible(file: StaticString = #filePath, line: UInt = #line) throws -> Self {
 		let errorTitle = app.descendants(matching: .any)[AccessibilityIdentifier.errorTitle]
-		XCTAssertTrue(errorTitle.waitForExistence(timeout: 5), file: file, line: line)
+		try require(errorTitle.waitForExistence(timeout: 5), file: file, line: line)
 		return self
 	}
 }

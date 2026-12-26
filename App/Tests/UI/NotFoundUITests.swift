@@ -1,32 +1,40 @@
-import XCTest
+import Foundation
+import Testing
 
 /// UI tests for the Not Found screen shown on invalid deep links.
-final class NotFoundUITests: UITestCase {
-	@MainActor
-	func testNotFoundScreenAndGoBack() async throws {
-		// Given — all requests return 404
-		await givenAllRequestsReturnNotFound()
+@Suite(.uiTest, .timeLimit(.minutes(5)))
+struct NotFoundUITests {
+	private let context: UITestContext
 
-		launch()
-		let url = try XCTUnwrap(URL(string: "challenge://invalid/route"))
+	init() throws {
+		context = try #require(UITestContext.current)
+	}
+
+	@Test("Invalid deep link shows the not found screen and goes back")
+	func notFoundScreenAndGoBack() async throws {
+		// Given — all requests return 404
+		await context.givenAllRequestsReturnNotFound()
+
+		try context.launch()
+		let url = try #require(URL(string: "challenge://invalid/route"))
 
 		// Verify home is visible
-		home { robot in
-			robot.verifyIsVisible()
+		try context.home { robot in
+			try robot.verifyIsVisible()
 		}
 
 		// When — open invalid deep link
-		app.open(url)
+		context.app.open(url)
 
 		// Then — not found screen is visible
-		notFound { robot in
-			robot.verifyIsVisible()
-			robot.tapGoBack()
+		try context.notFound { robot in
+			try robot.verifyIsVisible()
+			try robot.tapGoBack()
 		}
 
 		// Verify home is visible after going back
-		home { robot in
-			robot.verifyIsVisible()
+		try context.home { robot in
+			try robot.verifyIsVisible()
 		}
 	}
 }

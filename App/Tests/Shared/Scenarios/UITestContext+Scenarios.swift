@@ -1,13 +1,12 @@
+import Foundation
 import SwiftMockServer
-import XCTest
 
 // MARK: - Initial Scenarios
 
-extension UITestCase {
+extension UITestContext {
 	/// Configures avatars and character list responses. Use before `launch()`.
-	func givenCharacterListSucceeds() async throws {
-		let baseURL = try XCTUnwrap(serverBaseURL)
-		let charactersData = Data.fixture("characters_response", baseURL: baseURL)
+	func givenCharacterListSucceeds() async {
+		let charactersData = Data.fixture("characters_response", baseURL: serverBaseURL)
 		let imageData = Data.stubAvatarImage
 
 		await serverMock.registerCatchAll { request in
@@ -22,10 +21,9 @@ extension UITestCase {
 	}
 
 	/// Configures avatars, character list with page 2 support, and empty search results.
-	func givenCharacterListWithPaginationAndEmptySearchSucceeds() async throws {
-		let baseURL = try XCTUnwrap(serverBaseURL)
-		let page1Data = Data.fixture("characters_response", baseURL: baseURL)
-		let page2Data = Data.fixture("characters_response_page_2", baseURL: baseURL)
+	func givenCharacterListWithPaginationAndEmptySearchSucceeds() async {
+		let page1Data = Data.fixture("characters_response", baseURL: serverBaseURL)
+		let page2Data = Data.fixture("characters_response_page_2", baseURL: serverBaseURL)
 		let emptyData = Data.fixture("characters_response_empty")
 		let imageData = Data.stubAvatarImage
 
@@ -61,9 +59,8 @@ extension UITestCase {
 	}
 
 	/// Configures avatars and character detail (no list). Use before `launch()` for deep link detail.
-	func givenCharacterDetailSucceeds() async throws {
-		let baseURL = try XCTUnwrap(serverBaseURL)
-		let characterData = Data.fixture("character", baseURL: baseURL)
+	func givenCharacterDetailSucceeds() async {
+		let characterData = Data.fixture("character", baseURL: serverBaseURL)
 		let imageData = Data.stubAvatarImage
 
 		await serverMock.registerCatchAll { request in
@@ -80,20 +77,18 @@ extension UITestCase {
 
 // MARK: - Recovery Scenarios
 
-extension UITestCase {
+extension UITestContext {
 	/// Registers character detail route for retry recovery. Use mid-test after initial failure.
-	func givenCharacterDetailRecovers() async throws {
-		let baseURL = try XCTUnwrap(serverBaseURL)
-		let characterData = Data.fixture("character", baseURL: baseURL)
+	func givenCharacterDetailRecovers() async {
+		let characterData = Data.fixture("character", baseURL: serverBaseURL)
 
 		await serverMock.registerPrefix(.GET, "/api/character/") { _ in .json(characterData) }
 	}
 
 	/// Registers all routes for retry recovery with episodes succeeding. Use mid-test after initial failure.
-	func givenCharacterEpisodesRecovers() async throws {
-		let baseURL = try XCTUnwrap(serverBaseURL)
-		let characterData = Data.fixture("character", baseURL: baseURL)
-		let episodesData = Data.fixture("episodes_by_character_response", baseURL: baseURL)
+	func givenCharacterEpisodesRecovers() async {
+		let characterData = Data.fixture("character", baseURL: serverBaseURL)
+		let episodesData = Data.fixture("episodes_by_character_response", baseURL: serverBaseURL)
 		let imageData = Data.stubAvatarImage
 
 		await serverMock.registerCatchAll { request in
