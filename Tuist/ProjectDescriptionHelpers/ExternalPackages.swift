@@ -5,7 +5,7 @@ import ProjectDescription
 public let snapshotTestingPackage = ExternalPackage(
 	productName: "SnapshotTesting",
 	url: "https://github.com/pointfreeco/swift-snapshot-testing",
-	version: "1.19.6",
+	version: "1.19.7",
 	productType: .framework
 )
 

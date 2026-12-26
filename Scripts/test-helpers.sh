@@ -39,16 +39,122 @@ run_tests() {
         -enableCodeCoverage YES \
         "$@" \
         2>&1 | tee "$OUTPUT_DIR/${name}.log" | tail -5
-    local test_exit
-    if [[ -n "${BASH_VERSION:-}" ]]; then
-        test_exit=${PIPESTATUS[0]}
-    else
-        test_exit=${pipestatus[1]}
-    fi
+    # Read xcodebuild's exit code in the SAME statement that declares the variable, right after
+    # the pipeline: any command in between (`local test_exit`, `[[ ... ]]`) resets the pipeline
+    # status, which made this always 0 and hid failing runs. bash exposes PIPESTATUS (0-based),
+    # zsh exposes pipestatus (1-based); the unset one expands empty, so the other is used.
+    local test_exit="${PIPESTATUS[0]:-${pipestatus[1]}}"
 
     XCRESULT_PATH="$result_bundle_path"
 
     return $test_exit
+}
+
+# True when SpringBoard is running inside the simulator given as $1 (its UDID).
+# `launchctl print system` does not list SpringBoard on iOS 27, so a probe based on it never matches;
+# `launchctl list` shows it with its PID ("-" in the first column when it is not running).
+simulator_springboard_running() {
+    xcrun simctl spawn "$1" launchctl list 2>/dev/null \
+        | awk '$3 == "com.apple.SpringBoard" && $1 ~ /^[0-9]+$/ { found = 1 } END { exit !found }'
+}
+
+# Runs "$@" in the background and gives up after $1 seconds (exit status 124); otherwise returns its
+# exit status. macOS has no `timeout`, and on a saturated runner even `simctl` can take minutes.
+run_with_timeout() {
+    local limit="$1"
+    shift
+    "$@" >/dev/null 2>&1 &
+    local pid=$!
+    local waited=0
+    while kill -0 "$pid" 2>/dev/null; do
+        if [[ $waited -ge $limit ]]; then
+            kill "$pid" 2>/dev/null
+            wait "$pid" 2>/dev/null
+            return 124
+        fi
+        sleep 1
+        waited=$((waited + 1))
+    done
+    wait "$pid"
+}
+
+# Prints the 5 processes using the most CPU as "12.3%name 4.5%name ...".
+runner_top_processes() {
+    ps -Ao pcpu=,comm= -r | head -n 5 | awk '{c=$1; $1=""; sub(/^ /, ""); n=split($0, p, "/"); printf "%s%%%s ", c, p[n]}'
+}
+
+# Prints a heartbeat while tests run, so a stuck or overloaded runner is visible in the live
+# log and kept in "$OUTPUT_DIR/runner-monitor.log" (uploaded with the test results).
+# run_tests only shows the last lines of xcodebuild, so without this a hang looks like silence.
+# Each tick: load average, booted simulators, the processes using the most CPU and the last line of
+# the newest xcodebuild log.
+# The monitor stops on its own when the shell exits (EXIT trap), including after `set -e` failures.
+# Usage: start_runner_monitor [interval-seconds]   (needs OUTPUT_DIR; stop with stop_runner_monitor)
+start_runner_monitor() {
+    local interval="${1:-60}"
+    local monitor_log="$OUTPUT_DIR/runner-monitor.log"
+    mkdir -p "$OUTPUT_DIR"
+
+    (
+        # Stop the sleeping child together with the loop, or it would keep the step's output open
+        local sleep_pid=""
+        trap '[[ -n "$sleep_pid" ]] && kill "$sleep_pid" 2>/dev/null; exit 0' TERM
+        while true; do
+            local newest_log
+            # find, not a glob: zsh aborts on a glob without matches
+            newest_log=$(find "$OUTPUT_DIR" -maxdepth 1 -name '*.log' ! -name 'runner-monitor.log' -exec ls -t {} + 2>/dev/null | head -n 1)
+            {
+                echo "[monitor $(date -u +%H:%M:%S)] load: $(uptime | sed 's/.*load averages*: //')" \
+                    "| booted simulators: $(xcrun simctl list devices booted 2>/dev/null | grep -c Booted)" \
+                    "| top: $(runner_top_processes)"
+                if [[ -n "$newest_log" ]]; then
+                    echo "[monitor] $(basename "$newest_log"): $(wc -l < "$newest_log" | tr -d ' ') lines," \
+                        "last: $(tail -n 1 "$newest_log" | cut -c1-150)"
+                fi
+            } | tee -a "$monitor_log"
+            sleep "$interval" &
+            sleep_pid=$!
+            wait "$sleep_pid"
+        done
+    ) < /dev/null &
+    RUNNER_MONITOR_PID=$!
+    # zsh runs an EXIT trap set inside a function when that function returns, not when the shell
+    # exits, which would stop the monitor immediately; zsh has its own shell-exit hook.
+    if [[ -n "${ZSH_VERSION:-}" ]]; then
+        zshexit_functions+=(stop_runner_monitor)
+    else
+        trap stop_runner_monitor EXIT
+    fi
+}
+
+stop_runner_monitor() {
+    if [[ -n "${RUNNER_MONITOR_PID:-}" ]]; then
+        kill "$RUNNER_MONITOR_PID" 2>/dev/null
+        wait "$RUNNER_MONITOR_PID" 2>/dev/null
+        RUNNER_MONITOR_PID=""
+    fi
+    return 0
+}
+
+# Frees the runner after a test step that failed or timed out. Leftover xcodebuild processes and
+# booted simulators keep the machine loaded, and the steps that follow (test report, artifact upload,
+# post-job cache) then crawl until the job limit cancels the job, which also loses its log.
+# CI only: it kills processes, so it does nothing outside GitHub Actions (which sets CI).
+cleanup_runner() {
+    if [[ -z "${CI:-}" ]]; then
+        echo "cleanup_runner: skipped (not running on CI)"
+        return 0
+    fi
+    echo "cleanup_runner: before: $(pgrep -x xcodebuild | wc -l | tr -d ' ') xcodebuild," \
+        "$(xcrun simctl list devices booted 2>/dev/null | grep -c Booted) booted simulators"
+    # `|| true`: pkill exits 1 when nothing matches, which would abort this function under `bash -e`
+    # (the shell GitHub uses) before the simulators are shut down
+    pkill -x xcodebuild 2>/dev/null || true
+    pkill -x xcresulttool 2>/dev/null || true
+    xcrun simctl shutdown all 2>/dev/null || true
+    echo "cleanup_runner: after: $(pgrep -x xcodebuild | wc -l | tr -d ' ') xcodebuild," \
+        "$(xcrun simctl list devices booted 2>/dev/null | grep -c Booted) booted simulators"
+    return 0
 }
 
 # Merges two xcresult bundles.

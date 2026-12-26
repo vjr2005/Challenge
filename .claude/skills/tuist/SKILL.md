@@ -7,42 +7,26 @@ description: Manages Tuist configuration. Use when adding xcframeworks, configur
 
 Skill for managing Tuist configuration in the project.
 
-## MCP Server (Required)
+## Project Graph (Required)
 
-**IMPORTANT:** This project has a Tuist MCP server installed. Always use the MCP tools for Tuist operations instead of running bash commands directly.
+**IMPORTANT:** Before changing `Project.swift` or `ProjectDescriptionHelpers/`, consult the project graph with the Tuist CLI. There is no local Tuist MCP server (`tuist mcp` was removed after Tuist 4.150, and the remote `tuist.dev/mcp` only exposes Tuist account data).
 
-### Available MCP Resources
+### Commands
 
-The Tuist MCP server provides project graph information:
+```bash
+# Project graph as JSON (writes <dir>/graph.json; same command generate.sh uses)
+mise x -- tuist graph --format json --output-path <dir>
 
+# Manifest as JSON
+mise x -- tuist dump
 ```
-URI: tuist:///{project-path}
-Resource: {AppName} graph
-Type: application/json
-```
 
-Use `ReadMcpResourceTool` to read the project graph and understand:
+Read the graph to understand:
 - Project structure and targets
 - Dependencies between modules
 - Build configurations
 
-### Usage
-
-```swift
-// Read project graph
-ReadMcpResourceTool(
-    server: "tuist",
-    uri: "tuist:///{project-path}"
-)
-```
-
-### Why use MCP?
-
-- Provides structured JSON output of project configuration
-- Enables understanding of module dependencies
-- Integrates directly with Claude Code workflow
-
-> **Note:** Use `ListMcpResourcesTool` to see all available Tuist resources.
+> **Tip:** `graph.json` can be queried with `jq`; see `Scripts/generate.sh` for how the reverse dependency graph is computed.
 
 ---
 
@@ -102,7 +86,7 @@ The test command is the same for both:
 xcodebuild test \
   -workspace Challenge.xcworkspace \
   -scheme "Challenge (Dev)" \
-  -destination 'platform=iOS Simulator,name=iPhone 17 Pro,OS=27.0'
+  -destination 'platform=iOS Simulator,name=iPhone 17 Pro,OS=27.2'
 ```
 
 Tests run via `xcodebuild test` (not `tuist test`) because Tuist can't resolve SPM package test targets when using `.testPlans()`.

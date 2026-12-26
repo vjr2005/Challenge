@@ -55,6 +55,18 @@ This script will:
   - `tuist` - Project generation
   - `swiftlint` - Code linting
   - `periphery` - Dead code detection
+- Warn (without stopping) if the selected Xcode is older than **27.3**, the minimum enforced by `Tuist.swift`
+
+### Optional: Xcode MCP in headless mode
+
+Not part of `setup.sh` because it needs `sudo`, changes machine-wide permissions and is only useful without an open Xcode window. With the project open in Xcode, the Xcode MCP works without it (see *Xcode Agentic Tooling* in `CLAUDE.md`). To let headless Xcode serve this project:
+
+```bash
+sudo xcrun mcp-server allow-folder --always   # or --for-24-hours
+xcrun mcp-server status                       # lists permitted folders and open workspaces
+```
+
+`xcrun mcp-server allow-folder --help` does not document how the folder is selected (this command was not run while writing this note), so check its behavior before relying on it.
 
 ## Generate Script
 
@@ -170,7 +182,7 @@ Run all test suites (unit, snapshot, and UI) with a merged xcresult:
 
 The script is split into two files:
 - `run-tests.sh` — project-specific orchestration (workspace, schemes)
-- `test-helpers.sh` — generic reusable functions (`run_tests`, `merge_xcresults`, `clean`)
+- `test-helpers.sh` — generic reusable functions (`run_tests`, `merge_xcresults`, `clean`, `start_runner_monitor` / `stop_runner_monitor`, `cleanup_runner`, `runner_top_processes`, `simulator_springboard_running`, `run_with_timeout`). `run_tests` returns xcodebuild's exit code; `start_runner_monitor` is opt-in (used by the CI test steps) and prints a periodic heartbeat to diagnose slow or stuck runners; `cleanup_runner` kills leftover xcodebuild processes and shuts down simulators, and does nothing outside CI
 
 xcresult bundles stay in DerivedData (via `-derivedDataPath`) so that Xcode build log references (`x-xcode-log://`) resolve correctly when opened in Report Navigator.
 
@@ -188,7 +200,7 @@ Runs unit+snapshot tests first, then UI tests. Output streams to the terminal vi
 
 ### Parallel Mode
 
-Reuses an existing "iPhone 17 Pro (Tests Clone)" simulator if one exists with iOS 27.0; otherwise creates one with English locale and keeps it for future runs. Output is redirected to log files (use `tail -f test_output/unit_snapshot.log` to follow progress).
+Reuses an existing "iPhone 17 Pro (Tests Clone)" simulator if one exists with iOS 27.2; otherwise creates one with English locale and keeps it for future runs. Output is redirected to log files (use `tail -f test_output/unit_snapshot.log` to follow progress).
 
 ### Result Merging
 
@@ -210,6 +222,7 @@ The `Scripts/CI/` directory contains report generation scripts used by GitHub Ac
 | `test-results-summary.py` | Python | Parses `.xcresult` for test failures and retries, generates markdown summary |
 | `coverage-report.js` | Node.js | Merges coverage data, generates coverage table, checks threshold |
 | `periphery-summary.js` | Node.js | Parses Periphery output, generates markdown table of unused code |
+| `wait-for-simulator.sh` | Bash | Waits until a booted simulator is usable (SpringBoard running and idle CPU) or fails with diagnostics; used by the setup action (see [CI](CI.md#simulator-readiness)) |
 | `detect-code-changes.sh` | Bash | Reads changed file paths from stdin and prints `true` unless all of them are documentation (`*.md`, `docs/**`, `.claude/**`) |
 
 Workflows capture stdout and handle GitHub-specific plumbing (`GITHUB_STEP_SUMMARY`, `GITHUB_OUTPUT`, PR comments) separately. See [CI](CI.md) for details.

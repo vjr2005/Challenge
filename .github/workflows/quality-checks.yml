@@ -107,11 +107,13 @@ jobs:
     runs-on: xcode-27
     needs: changes
     if: needs.changes.outputs.code == 'true'
-    timeout-minutes: 40
+    # Setup <= 30 + tests <= 35 + cleanup <= 5 + upload <= 5 + report <= 5: every step limit must fire
+    # before this job limit, or the `always()` steps never run and no log is kept
+    timeout-minutes: 85
 
     env:
       TUIST_TEST_DEVICE: iPhone 17 Pro
-      TUIST_TEST_OS: "27.0"
+      TUIST_TEST_OS: "27.2"
       DERIVED_DATA_PATH: derived_data
       RESULT_BUNDLE_PATH: test_output/UnitSnapshot.xcresult
 
@@ -120,6 +122,7 @@ jobs:
         uses: actions/checkout@v7
 
       - name: Setup environment
+        timeout-minutes: 30
         uses: ./.github/actions/setup
         with:
           device: ${{ env.TUIST_TEST_DEVICE }}
@@ -137,11 +140,21 @@ jobs:
           OUTPUT_DIR: test_output
         run: |
           source Scripts/test-helpers.sh
+          start_runner_monitor
           run_tests "unit_snapshot" "Challenge.xcworkspace" "Challenge (Dev)" \
             -resultBundlePath "$RESULT_BUNDLE_PATH" \
             -retry-tests-on-failure
 
+      - name: Release runner resources
+        if: always()
+        timeout-minutes: 5
+        continue-on-error: true
+        run: |
+          source Scripts/test-helpers.sh
+          cleanup_runner
+
       - name: Upload coverage data
+        timeout-minutes: 5
         uses: actions/upload-artifact@v7
         with:
           name: unit-snapshot-coverage
@@ -150,6 +163,7 @@ jobs:
 
       - name: Test report
         if: always()
+        timeout-minutes: 5
         uses: ./.github/actions/test-report
         with:
           title: Unit & Snapshot Test Results
@@ -208,11 +222,13 @@ jobs:
     runs-on: xcode-27
     needs: changes
     if: needs.changes.outputs.code == 'true'
-    timeout-minutes: 40
+    # Setup <= 30 + tests <= 35 + cleanup <= 5 + upload <= 5 + report <= 5: every step limit must fire
+    # before this job limit, or the `always()` steps never run and no log is kept
+    timeout-minutes: 85
 
     env:
       TUIST_TEST_DEVICE: iPhone 17 Pro
-      TUIST_TEST_OS: "27.0"
+      TUIST_TEST_OS: "27.2"
       DERIVED_DATA_PATH: derived_data
       RESULT_BUNDLE_PATH: test_output/UITests.xcresult
 
@@ -221,6 +237,7 @@ jobs:
         uses: actions/checkout@v7
 
       - name: Setup environment
+        timeout-minutes: 30
         uses: ./.github/actions/setup
         with:
           device: ${{ env.TUIST_TEST_DEVICE }}
@@ -235,12 +252,22 @@ jobs:
           OUTPUT_DIR: test_output
         run: |
           source Scripts/test-helpers.sh
+          start_runner_monitor
           run_tests "ui" "Challenge.xcworkspace" "ChallengeUITests" \
             -resultBundlePath "$RESULT_BUNDLE_PATH" \
             -retry-tests-on-failure \
             -test-repetition-relaunch-enabled YES
 
+      - name: Release runner resources
+        if: always()
+        timeout-minutes: 5
+        continue-on-error: true
+        run: |
+          source Scripts/test-helpers.sh
+          cleanup_runner
+
       - name: Upload coverage data
+        timeout-minutes: 5
         uses: actions/upload-artifact@v7
         with:
           name: ui-test-coverage
@@ -249,6 +276,7 @@ jobs:
 
       - name: Test report
         if: always()
+        timeout-minutes: 5
         uses: ./.github/actions/test-report
         with:
           title: UI Test Results

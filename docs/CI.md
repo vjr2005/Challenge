@@ -52,7 +52,7 @@ Both test jobs share common steps extracted into reusable composite actions:
 | Checkout | Clone the repository |
 | Setup environment | Composite action: Xcode, mise, caching, SPM, project generation, simulator boot |
 | Lint | `mise x -- swiftlint lint --strict --reporter github-actions-logging` over every module (`included` in `.swiftlint.yml`); any warning fails the job before the tests run |
-| Run unit and snapshot tests | Sources `Scripts/test-helpers.sh` and calls `run_tests` with `Challenge (Dev)` scheme, retry-on-failure (35 min timeout) |
+| Run unit and snapshot tests | Sources `Scripts/test-helpers.sh` and calls `run_tests` with `Challenge (Dev)` scheme, retry-on-failure (35 min step timeout) |
 | Upload coverage data | Uploads `.xcresult` bundle as artifact for coverage merging (1-day retention) |
 | Test report | Always: composite action that uploads `.xcresult` artifact (on failure), parses failures and retried tests, writes combined summary to Actions Summary and PR comment |
 | Detect dead code | `mise x -- periphery scan --skip-build` reusing the test build index (informational, never blocks CI) |
@@ -116,7 +116,7 @@ When tests fail, the corresponding job:
 
 <img src="screenshots/test-failure-comment.png" width="100%">
 
-The artifact uploads the `test_output` directory (not the bundle itself) so that the `.xcresult` directory name is preserved when extracted from the zip. To inspect failures, download the artifact, extract it, and open the `.xcresult` file in Xcode.
+The artifact also contains the full xcodebuild logs (`unit_snapshot.log`, `ui.log`) and `runner-monitor.log`. The artifact uploads the `test_output` directory (not the bundle itself) so that the `.xcresult` directory name is preserved when extracted from the zip. To inspect failures, download the artifact, extract it, and open the `.xcresult` file in Xcode.
 
 ## Periphery Results
 
@@ -156,7 +156,8 @@ Manual only: **Actions** > **Run Single Test** > **Run workflow**.
 - The scheme is auto-detected from the test target (`ChallengeUITests` for UI tests, `Challenge (Dev)` otherwise).
 - The workflow logs a pass/fail result per run and prints a summary at the end.
 - If **any** run fails, the workflow fails.
-- All `.xcresult` bundles are uploaded as a single artifact (`test-results`, 7-day retention) for post-mortem inspection.
+- All `.xcresult` bundles, the xcodebuild logs and `runner-monitor.log` are uploaded as a single artifact (`test-results`, 7-day retention) for post-mortem inspection.
+- The job allows 60 minutes (setup up to 20, test step up to 35) so the step limit fires before the job limit and the results are still uploaded.
 
 ## Clear Caches
 
@@ -219,6 +220,8 @@ After pushing the workflow file, configure the repository:
 ## Design Decisions
 
 - **Composite actions**: Shared steps are extracted into reusable composite actions (`.github/actions/setup/` and `.github/actions/test-report/`). Both test jobs invoke the test-report action with `if: always()` so it runs regardless of test outcome. The action handles artifact upload (on failure only), failure/retry detection, Actions Summary, and PR comments. This eliminates duplication between the unit+snapshot and UI test jobs.
+- **Xcode 27.3, simulator runtime iOS 27.2**: the `xcode-27` runner image (`xcode-27-arm64`, 20261216) installs Xcode 27.3 under `/Applications/Xcode_27.3.app` (`/Applications/Xcode.app` is the image default, 27.1) but its toolset sets `install_runtimes: none` for it, so there is no iOS 27.3 runtime. Of the installed runtimes (27.0, 27.1, 27.2) the **27.0 one is the broken one on this image**: GitHub staff wrote in actions/runner-images#15374 (17 Dec 2026) that it hangs `xcodebuild test` and loses the booted device, attributed it to the Xcode 27.3 RC added to the image, and recommended **using the 27.2 runtime instead of 27.0** (and a `timeout-minutes` on the test step) until it is fixed; #15553 measured the same (iOS 27.0 kept a 3-vCPU runner saturated for 20+ minutes, iOS 27.2 peaked and came down). Our own measurements on iOS 27.0 showed the runner at 0% idle CPU for about 17 minutes after booting a new simulator. Tests therefore build with Xcode 27.3 and run on iOS 27.2. The snapshots were recorded on 27.3, and 27.2 and 27.3 render them the same (checked locally: the full module tests pass on both), while the 27.0 runtime renders 7 Character snapshots differently. When the image ships the iOS 27.3 runtime, or #15374 and #15553 are closed, this can go back to a newer runtime; a runtime other than 27.2 and 27.3 needs the snapshots checked again.
+- **Jobs that never get a runner**: a macOS job can end after about 15 minutes with `The job was not acquired by Runner of type hosted even after multiple attempts`, no runner assigned and no steps. It is a GitHub capacity problem (actions/runner-images#15291, open and getting worse in December 2026, also on the `xcode-27` label), not a failure of the project: re-run the failed jobs (`gh run rerun <run-id> --failed`).
 - **Parallel jobs**: Unit+snapshot tests and UI tests run in separate macOS jobs to reduce total CI time. Total time = `max(unit+snapshot, UI)` instead of `sum()`.
 - **No `paths-ignore`**: skipping the whole workflow for documentation PRs would leave the required `Quality Gate` check unreported and block the merge. The workflow always runs; only the expensive jobs are skipped.
 - **Quality Gate**: A `xcode-27` job aggregates results from both test jobs, merges coverage data, and enforces the coverage threshold. It uses macOS because `xcresulttool merge` and `xccov` require Xcode tools. This is the single required status check for branch protection.
@@ -227,13 +230,28 @@ After pushing the workflow file, configure the repository:
 - **Concurrency group**: Concurrent runs on the same branch are cancelled automatically, saving CI minutes.
 - **Step summaries**: Test failures and Periphery results write to `GITHUB_STEP_SUMMARY` so feedback is visible on every run. PR comment steps reuse the summary output instead of duplicating markdown generation logic.
 - **Manual trigger**: `workflow_dispatch` allows running the full pipeline without creating a PR. PR-specific steps (comments) are skipped automatically.
-- **Test timeout**: Both test jobs have a 35-minute step timeout (40-minute job timeout) to prevent frozen tests from blocking the pipeline. This accounts for ~20 min compilation + ~5 min test execution (up to ~10 min with retries).
+- **Test timeout**: Both test jobs have a 35-minute step timeout, a 30-minute setup timeout (the simulator readiness gate alone can wait up to 20), 5-minute limits on the cleanup, upload and report steps, and an 85-minute job timeout, to prevent frozen tests from blocking the pipeline. Every step limit must stay below the job limit (30 + 35 + 5 + 5 + 5 < 85): when the job limit fires first, the `always()` steps never run and the run leaves no log. On runs cancelled by the job limit, the logs of the cancelled jobs could not be retrieved afterwards (empty `gh run view --log`, 404 from the logs API) and no artifact was uploaded.
+- **Runner monitor**: the test steps call `start_runner_monitor` (see `Scripts/test-helpers.sh`) before `run_tests`. It prints a heartbeat every 60 s (load average, booted simulators, the processes using the most CPU and the last xcodebuild line) to the live log and to `test_output/runner-monitor.log`, because `run_tests` only shows the last lines of xcodebuild and a hang otherwise looks like silence. The log is uploaded with the results when a job fails.
+- **Runner cleanup**: right after the test step, an `always()` step runs `cleanup_runner`, which kills leftover `xcodebuild`/`xcresulttool` processes and shuts down the simulators. A timed-out test step otherwise leaves the runner loaded, and the report, upload and post-job steps that follow crawl until the job limit cancels the job. It only acts on CI (it checks `CI`).
 - **Test retry**: Both test jobs use `-retry-tests-on-failure` to automatically retry failed tests once. Only the failed tests are re-executed, not the entire suite. UI tests additionally use `-test-repetition-relaunch-enabled YES` to relaunch the app between retries (necessary when a test crashes). This handles transient failures caused by CI resource pressure (e.g., timeouts, background assertion errors).
 - **Extracted report scripts**: Report generation logic (test results, coverage, Periphery) lives in standalone scripts under `Scripts/CI/`. Workflow YAML is a thin orchestration layer that captures stdout and writes to `GITHUB_STEP_SUMMARY` / `GITHUB_OUTPUT`. This enables local testing, proper IDE support (syntax highlighting, linting), and clean separation between report computation and GitHub Actions plumbing. See [Scripts](Scripts.md#ci-scripts) for details.
-- **Simulator readiness**: Simulator stability on CI requires a two-layer approach because no single mechanism guarantees 100% readiness:
-  - **Layer 1 — SpringBoard polling** (setup action): After booting the simulator, the setup action polls `launchctl print system` every 2s (up to 60s) until `com.apple.SpringBoard` appears. SpringBoard is the process that manages app launching — its presence confirms the simulator can actually run apps. This is more reliable than `sleep N` (which is a guess) and `xcrun simctl bootstatus` (which can hang indefinitely on CI runners).
-  - **Layer 2 — Test retry** (both jobs): If a test still fails due to a transient simulator issue, xcodebuild retries it once (see above).
-  - If Layer 1 times out (SpringBoard not detected after 60s), the step continues anyway and Layer 2 handles any resulting test failures. For local development, if the simulator becomes corrupted, use `./Scripts/reset-simulators.sh` (see [Scripts](Scripts.md#reset-simulators-script)).
+- **Simulator readiness**: the setup action waits (up to 20 minutes) for the booted simulator to be usable and logs the state of the runner, then carries on; the test steps retry transient failures. See [Simulator Readiness](#simulator-readiness).
+
+## Simulator Readiness
+
+Simulator stability on CI needs two layers because no single mechanism guarantees readiness:
+
+- **Layer 1: readiness gate** (setup action). After booting the simulator, `Scripts/CI/wait-for-simulator.sh` waits until SpringBoard is running inside it **and** the machine is at least 10% idle (two consecutive samples, every 15 s). SpringBoard is detected with `launchctl list` (`simulator_springboard_running` in `Scripts/test-helpers.sh`). The CPU idle percentage is used instead of the load average, which lags by about a minute.
+  - If the simulator is not usable within `simulator-ready-timeout` (default 1200 s) the step logs a **warning and carries on**, as the setup did before the gate existed: the tests start anyway and their step limit bounds a hung run. A previous version failed the job instead and, on iOS 27.2, failed one that was about 30 seconds from being healthy (both test jobs of one run took about 890 s to become usable; one passed with 10 s to spare, the other was cut at 900 s). The log has every sample either way.
+  - The default is calibrated with data: on iOS 27.2 (image 20261216) two jobs became usable about 890 s after the gate started (a new simulator kept the runner at 0% idle CPU for about 15 minutes after booting), and on iOS 27.0 a new simulator took about 17 minutes. 20 minutes is a margin over that, not a guarantee; check the samples in the logs and tune `simulator-ready-timeout` if runs wait longer.
+  - The previous probe, `launchctl print system`, never matches on iOS 27 (checked on the 27.0 and 27.3 simulator runtimes: SpringBoard is not listed there), so the old 60-second wait could not succeed and only spent time.
+- **Layer 2: test retry** (both jobs). If a test still fails due to a transient simulator issue, xcodebuild retries it once (see *Test retry* above).
+
+Why not `xcrun simctl bootstatus`: it blocks until the simulator reports "fully booted", but on CI runners it can hang indefinitely. Why not `sleep N`: a fixed delay is a guess; polling adapts to the actual boot time.
+
+Known runner issue: on the `xcode-27` image (20261216) a new simulator keeps the 3-vCPU runner at 0% idle CPU for about 15 minutes after it boots, on iOS 27.2 as well as on 27.0, and with iOS 27.0 the runner can even lose its connection to GitHub or hang `xcodebuild test` (actions/runner-images#15553 and #15374); using the iOS 27.2 runtime is GitHub's recommended workaround (see the runtime note under *Design Decisions*). The setup action creates the simulator when the image lacks it: it boots it once to set English, shuts it down and boots it again, so a new device pays its first-boot work before the gate even starts; a new device already starts with the machine's language, so that cycle may be unnecessary on an English runner (not confirmed on CI). That was not changed.
+
+For local development, if the simulator becomes corrupted, use `./Scripts/reset-simulators.sh` (see [Scripts](Scripts.md#reset-simulators-script)).
 
 ## Production Tooling
 

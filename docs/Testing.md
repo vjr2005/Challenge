@@ -141,6 +141,60 @@ A benchmark study found inter-target parallelization (simulator cloning) is **~4
 
 ## Troubleshooting
 
+### Build and Test Failures
+
+Fix the cause, never the symptom. A change is not done until the build has no errors or warnings and every test passes.
+
+**Compilation errors and warnings**
+
+1. Read the full diagnostic (file, line, message and notes). While developing, `XcodeRefreshCodeIssuesInFile` (Xcode MCP) returns a file's diagnostics without a full build; otherwise run `xcodebuild` and read the first error, since later ones are often consequences of it.
+2. Fix the root cause. Warnings count as failures: do not leave them, and do not add `// swiftlint:disable` to production code (see [StyleGuide](StyleGuide.md)).
+3. Rebuild. If a link error mentions a type from another module after switching module strategy, the DerivedData is stale: run `xcodebuild clean` (see [Scripts](Scripts.md#module-strategy-spm)).
+
+**Failing tests**
+
+1. Find the failing tests. Test output is long, so save it and filter it:
+
+   ```bash
+   xcodebuild test -workspace Challenge.xcworkspace -scheme "Challenge (Dev)" \
+     -destination 'platform=iOS Simulator,name=iPhone 17 Pro,OS=27.2' 2>&1 | tee /tmp/tests.txt
+   grep -E "✘|TEST (SUCCEEDED|FAILED)" /tmp/tests.txt
+   ```
+
+   With the Xcode MCP, `RunSomeTests` returns the state and `errorMessages` of each test, plus the path to the console log and the `.xcresult`.
+2. Decide what is wrong before changing anything:
+   - The production code is wrong: fix the code.
+   - The test describes behavior that changed on purpose: update the test and say why.
+   - The test exercised code that was removed: delete the test.
+   - A mock lacks a method that was added or removed: update the mock.
+3. Never skip or disable a test, loosen an assertion or add a delay to make it pass. For timing issues, wait on the work itself (for example `await sut.searchTask?.value`) instead of `Task.sleep`.
+4. Re-run until everything passes. Before a commit or PR, run the full module tests with `xcodebuild` (same as CI).
+
+To reproduce a test that only fails intermittently or only on CI, use the *Run Single Test* workflow (see [CI](CI.md#run-single-test)).
+
+**Run on the right simulator**
+
+Snapshots are recorded on **iPhone 17 Pro** with the language set to **English**. Another device, OS version or language makes every snapshot fail. The Xcode MCP runs tests on Xcode's *active* run destination, so call `XcodeSwitchRunDestination` with `iPhone 17 Pro (27.2)` before running tests.
+
+**Snapshot mismatches**
+
+A mismatch (`Snapshot does not match reference`) is either a regression or a legitimate rendering change, for example after a new iOS or Xcode version. Do not re-record until you know which.
+
+1. Compare the reference (`__Snapshots__/.../name.1.png`, committed) with the new image. The failure message prints both paths, but the new image lives in the simulator's temporary directory and disappears soon, so copy it right away.
+2. If the difference is a visible change (layout, text, color, a missing element), it is a regression: fix the code and keep the reference.
+3. If both images look identical and the difference is only sub-pixel rendering from a new runtime, re-record:
+
+   ```bash
+   # Keep the old references outside the repo so you can compare them
+   cp -R Tests/Snapshots/Presentation/{Name}/__Snapshots__ /tmp/old-snapshots
+   rm -rf Tests/Snapshots/Presentation/{Name}/__Snapshots__
+   # Run the suite twice: the first run records the references and fails (expected), the second verifies
+   ```
+
+4. Look at the old and new image of every re-recorded file, and review the PNGs in `git diff`. Only commit references you have checked. Re-record only the suites that fail: unchanged references must not change.
+
+The first run with a clean DerivedData also records and fails, so re-run it before investigating.
+
 ### Corrupted Simulator State
 
 If UI tests fail with `Simulator device failed to launch` or `LaunchServicesDataMismatch` errors, the simulator data is likely corrupted. This typically manifests as apps crashing immediately after launch or tests timing out unexpectedly.

@@ -9,7 +9,7 @@ inputs:
   os:
     description: Simulator iOS version
     required: false
-    default: "27.0"
+    default: "27.2"
   derived-data-prefix:
     description: Cache key prefix for DerivedData (e.g., unit, ui)
     required: true
@@ -17,15 +17,29 @@ inputs:
     description: Module integration strategy (spm or framework)
     required: false
     default: framework
+  simulator-ready-timeout:
+    description: Seconds to wait for the booted simulator to be usable before carrying on anyway (see Scripts/CI/wait-for-simulator.sh)
+    required: false
+    default: "1200"
 
 runs:
   using: composite
   steps:
-    - name: Select Xcode 27.0
+    - name: Select Xcode 27.3
       shell: bash
       run: |
-        sudo xcode-select -s /Applications/Xcode_27.0.app
+        # /Applications/Xcode.app is the image default (27.1); 27.3 is installed under its own name
+        XCODE_PATH="/Applications/Xcode_27.3.app"
+        if [ ! -d "$XCODE_PATH" ]; then
+          echo "::error::Xcode not found at $XCODE_PATH (Xcode 27.3 is required)"
+          exit 1
+        fi
+        sudo xcode-select -s "$XCODE_PATH"
         xcodebuild -version
+        if ! xcodebuild -version | grep -q "^Xcode 27\\.3"; then
+          echo "::error::Xcode 27.3 is required"
+          exit 1
+        fi
 
     - name: Install mise tools
       uses: jdx/mise-action@v5
@@ -61,22 +75,28 @@ runs:
 
     # Simulator Readiness Strategy
     #
-    # A simulator is only ready to launch apps when SpringBoard is running.
-    # Just reaching the "Booted" device state is not enough — system services
-    # may still be initializing, which causes "Timed out while acquiring
-    # background assertion" crashes in UI tests.
+    # A simulator is only ready to launch apps when SpringBoard is running, and it is only worth using
+    # when the runner still has CPU to spare. Just reaching the "Booted" device state is not enough:
+    # system services may still be initializing, which causes "Timed out while acquiring background
+    # assertion" crashes in UI tests, and on the xcode-27 image a booted simulator can keep the runner
+    # at 0% idle CPU for more than 10 minutes (actions/runner-images#15553).
     #
     # We use a two-layer approach:
     #
-    #   Layer 1 (here): Poll for SpringBoard via launchctl. This confirms
-    #   the simulator can actually launch apps. Polls every 2s with a 60s
-    #   timeout. If SpringBoard is not detected in time, the step continues
-    #   anyway — Layer 2 handles the failure.
+    #   Layer 1 (here): Scripts/CI/wait-for-simulator.sh waits until SpringBoard is running AND the
+    #   machine is at least 10% idle (two consecutive samples), up to `simulator-ready-timeout` (default
+    #   20 min; a new simulator keeps the runner busy for about 15). If that does not happen it logs a
+    #   warning and carries on: the tests run as they always did and the step limits bound a hung run,
+    #   instead of failing a job that was seconds away from being healthy. Every sample is in the log.
     #
     #   Layer 2 (workflow): UI tests use -retry-tests-on-failure with
     #   -test-repetition-relaunch-enabled YES. If a test crashes due to a
     #   simulator that wasn't fully ready, xcodebuild relaunches the app
     #   and retries the failed test once.
+    #
+    # SpringBoard is detected with `launchctl list` (see simulator_springboard_running in
+    # Scripts/test-helpers.sh). The previous probe, `launchctl print system`, never matches on iOS 27, so
+    # the old 60-second wait could not succeed and only spent time.
     #
     # Why not xcrun simctl bootstatus?
     #   It blocks until the simulator reports "fully booted", but on CI
@@ -84,9 +104,8 @@ runs:
     #   services never start in the headless CI environment.
     #
     # Why not sleep N?
-    #   A fixed delay is a guess. On fast runners 5s is enough; on slow
-    #   runners it's not. Polling for SpringBoard adapts to actual boot
-    #   time and exits as soon as the simulator is ready.
+    #   A fixed delay is a guess. Polling adapts to the actual boot time and
+    #   exits as soon as the simulator is ready.
     - name: Prepare simulator
       shell: bash
       run: |
@@ -116,18 +135,12 @@ runs:
         if [ -n "$DEVICE_UDID" ]; then
           echo "Booting simulator: $DEVICE_UDID"
           xcrun simctl boot "$DEVICE_UDID"
-          echo "Waiting for SpringBoard (max 60s)..."
-          ELAPSED=0
-          while [ $ELAPSED -lt 60 ]; do
-            if xcrun simctl spawn "$DEVICE_UDID" launchctl print system 2>/dev/null | grep -q "com.apple.SpringBoard"; then
-              echo "Simulator ready after ${ELAPSED}s"
-              break
-            fi
-            sleep 2
-            ELAPSED=$((ELAPSED + 2))
-          done
-          if [ $ELAPSED -ge 60 ]; then
-            echo "Warning: SpringBoard not detected after 60s, continuing anyway"
+          GATE_STATUS=0
+          Scripts/CI/wait-for-simulator.sh "$DEVICE_UDID" "${{ inputs.simulator-ready-timeout }}" || GATE_STATUS=$?
+          if [ "$GATE_STATUS" -eq 1 ]; then
+            echo "::warning::Simulator still busy after ${{ inputs.simulator-ready-timeout }}s (SpringBoard not running or no idle CPU); carrying on, the tests may be slow (see docs/CI.md#simulator-readiness)"
+          elif [ "$GATE_STATUS" -ne 0 ]; then
+            exit "$GATE_STATUS"
           fi
         else
           echo "Warning: Target simulator not found, will rely on Tuist to create it"
