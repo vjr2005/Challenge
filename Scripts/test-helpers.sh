@@ -147,9 +147,11 @@ cleanup_runner() {
     fi
     echo "cleanup_runner: before: $(pgrep -x xcodebuild | wc -l | tr -d ' ') xcodebuild," \
         "$(xcrun simctl list devices booted 2>/dev/null | grep -c Booted) booted simulators"
-    pkill -x xcodebuild 2>/dev/null
-    pkill -x xcresulttool 2>/dev/null
-    xcrun simctl shutdown all 2>/dev/null
+    # `|| true`: pkill exits 1 when nothing matches, which would abort this function under `bash -e`
+    # (the shell GitHub uses) before the simulators are shut down
+    pkill -x xcodebuild 2>/dev/null || true
+    pkill -x xcresulttool 2>/dev/null || true
+    xcrun simctl shutdown all 2>/dev/null || true
     echo "cleanup_runner: after: $(pgrep -x xcodebuild | wc -l | tr -d ' ') xcodebuild," \
         "$(xcrun simctl list devices booted 2>/dev/null | grep -c Booted) booted simulators"
     return 0
